@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
             moveTaskToBack(true);
         });
         TextView hint = new TextView(this);
-        hint.setText("녹화를 누른 뒤 4초 안에 대상 앱을 여세요. 동작을 그린 뒤 화면 위 ‘녹화 완료’를 누르세요. 녹화 중에는 아래 앱에 터치가 전달되지 않습니다.");
+        hint.setText("녹화를 누른 뒤 4초 안에 대상 앱을 여세요. 손을 떼면 녹화한 동작이 아래 앱에도 실행됩니다. 원하는 화면을 확인하며 다음 동작을 그린 뒤 ‘녹화 완료’를 누르세요.");
         box.addView(hint);
         repeats = new EditText(this);
         repeats.setInputType(2);

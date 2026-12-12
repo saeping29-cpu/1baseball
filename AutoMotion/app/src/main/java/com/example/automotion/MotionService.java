@@ -29,6 +29,8 @@ public class MotionService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windows;
     private View overlay;
+    private View recordPanel;
+    private boolean recording;
     private final List<Stroke> strokes = new ArrayList<>();
     private long recordingStart;
     private boolean playing;
@@ -70,13 +72,17 @@ public class MotionService extends AccessibilityService {
     public void startRecording() {
         stop();
         strokes.clear();
+        recording = true;
         recordingStart = SystemClock.uptimeMillis();
         FrameLayout panel = new FrameLayout(this);
+        recordPanel = panel;
         DrawView pad = new DrawView(this);
         panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
         Button done = new Button(this);
         done.setText("녹화 완료");
         done.setOnClickListener(v -> {
+            recording = false;
+            recordPanel = null;
             removeOverlay();
             write();
             toast("동작 " + strokes.size() + "개 저장됨. 앱으로 돌아가 재생하세요.");
@@ -85,7 +91,7 @@ public class MotionService extends AccessibilityService {
         controls.setMargins(0, 16, 16, 0);
         panel.addView(done, controls);
         show(panel, -1, -1, Gravity.TOP | Gravity.START);
-        toast("화면에 동작을 그리세요. 완료 버튼으로 저장합니다.");
+        toast("손을 뗄 때마다 아래 앱에도 동작이 실행됩니다.");
     }
 
     public void play(int times) {
@@ -108,17 +114,7 @@ public class MotionService extends AccessibilityService {
             return;
         }
         Stroke s = strokes.get(index);
-        Path path = new Path();
-        Point first = s.points.get(0);
-        path.moveTo(first.x, first.y);
-        for (int i = 1; i < s.points.size(); i++) {
-            Point p = s.points.get(i);
-            path.lineTo(p.x, p.y);
-        }
-        long max = GestureDescription.getMaxGestureDuration();
-        long duration = Math.max(1, Math.min(s.duration, max));
-        GestureDescription gesture = new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
+        GestureDescription gesture = toGesture(s);
         long gap = index == 0 ? (round == 0 ? s.start : 0) : Math.max(0, s.start - strokes.get(index - 1).start - strokes.get(index - 1).duration);
         handler.postDelayed(() -> {
             if (!playing || token != runToken) return;
@@ -130,7 +126,38 @@ public class MotionService extends AccessibilityService {
         }, Math.min(gap, 30000));
     }
 
-    public void stop() { playing = false; ++runToken; removeOverlay(); }
+    private GestureDescription toGesture(Stroke s) {
+        Path path = new Path();
+        Point first = s.points.get(0);
+        path.moveTo(first.x, first.y);
+        for (int i = 1; i < s.points.size(); i++) {
+            Point p = s.points.get(i);
+            path.lineTo(p.x, p.y);
+        }
+        long max = GestureDescription.getMaxGestureDuration();
+        long duration = Math.max(1, Math.min(s.duration, max));
+        return new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
+    }
+
+    private void mirror(Stroke s) {
+        if (!recording || recordPanel == null) return;
+        int token = runToken;
+        removeOverlay();
+        GestureDescription gesture = toGesture(s);
+        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { resumeRecording(token); }
+            @Override public void onCancelled(GestureDescription g) { resumeRecording(token); }
+        }, handler);
+        if (!accepted) { resumeRecording(token); toast("이 동작을 아래 앱에 실행하지 못했습니다."); }
+    }
+
+    private void resumeRecording(int token) {
+        if (recording && token == runToken && recordPanel != null)
+            show(recordPanel, -1, -1, Gravity.TOP | Gravity.START);
+    }
+
+    public void stop() { recording = false; recordPanel = null; playing = false; ++runToken; removeOverlay(); }
     public void clearRecording() { stop(); strokes.clear(); write(); }
 
     private void show(View view, int width, int height, int gravity) {
@@ -184,7 +211,11 @@ public class MotionService extends AccessibilityService {
                 }
                 if (action == MotionEvent.ACTION_UP) {
                     current.duration = Math.max(1, time);
-                    if (current.duration <= GestureDescription.getMaxGestureDuration()) strokes.add(current);
+                    if (current.duration <= GestureDescription.getMaxGestureDuration()) {
+                        Stroke finished = current;
+                        strokes.add(finished);
+                        handler.post(() -> mirror(finished));
+                    }
                     else toast("너무 긴 드래그는 저장되지 않았습니다.");
                     current = null;
                 }
