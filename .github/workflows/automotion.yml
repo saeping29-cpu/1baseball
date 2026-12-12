@@ -24,9 +24,9 @@ jobs:
       - name: Give preview builds a separate app ID
         if: github.ref != 'refs/heads/main'
         run: |
-          sed -i "s/applicationId 'com.example.automotion'/applicationId 'com.example.automotion.separaterecordings'/" AutoMotion/app/build.gradle
-          sed -i 's/android:label="오토모션"/android:label="오토모션 개별녹화 시험"/' AutoMotion/app/src/main/AndroidManifest.xml
-          sed -i 's/android:label="오토모션 터치 재생"/android:label="개별녹화 시험 터치 재생"/' AutoMotion/app/src/main/AndroidManifest.xml
+          sed -i "s/applicationId 'com.example.automotion'/applicationId 'com.example.automotion.editpreview'/" AutoMotion/app/build.gradle
+          sed -i 's/android:label="오토모션"/android:label="오토모션 편집 시험"/' AutoMotion/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="오토모션 터치 재생"/android:label="편집 시험 터치 재생"/' AutoMotion/app/src/main/AndroidManifest.xml
       - name: Build debug APK
         run: gradle -p AutoMotion :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4

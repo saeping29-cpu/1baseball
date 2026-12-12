@@ -88,6 +88,31 @@ final class RecordingStore {
         return null;
     }
 
+    static synchronized boolean importJson(Context context, String json) {
+        try {
+            JSONObject imported = new JSONObject(json);
+            if (!"automotion-recording-v1".equals(imported.getString("format"))) return false;
+            JSONArray steps = imported.getJSONArray("steps");
+            if (steps.length() < 1 || steps.length() > 200) return false;
+            for (int i = 0; i < steps.length(); i++) {
+                JSONObject step = steps.getJSONObject(i);
+                if (step.getLong("start") < 0 || step.getLong("duration") < 1) return false;
+                JSONArray path = step.getJSONArray("path");
+                if (path.length() < 1 || path.length() > 5000) return false;
+                for (int j = 0; j < path.length(); j++) {
+                    JSONArray point = path.getJSONArray(j);
+                    if (point.length() < 3) return false;
+                    point.getDouble(0); point.getDouble(1); point.getLong(2);
+                }
+            }
+            JSONArray all = sessions(context);
+            long id = System.currentTimeMillis();
+            String name = "가져온 녹화 " + new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date(id));
+            all.put(new JSONObject().put("id", id).put("name", name).put("steps", steps));
+            return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
+        } catch (JSONException e) { return false; }
+    }
+
     static synchronized List<String> stepLabels(Context context, long id) {
         List<String> labels = new ArrayList<>();
         try {

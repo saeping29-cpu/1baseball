@@ -15,6 +15,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -25,6 +27,7 @@ public class MainActivity extends Activity {
     private LinearLayout recordingList;
     private long pendingExportId = -1;
     private static final int EXPORT_JSON = 501;
+    private static final int IMPORT_JSON = 502;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -60,6 +63,13 @@ public class MainActivity extends Activity {
         });
         box.addView(infinite);
         add(box, "중지", v -> { if (MotionService.instance != null) MotionService.instance.stop(); });
+        add(box, "녹화 JSON 파일 가져오기", v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain"});
+            startActivityForResult(intent, IMPORT_JSON);
+        });
         TextView savedTitle = new TextView(this);
         savedTitle.setText("3. 저장된 녹화에서 하나 선택해 실행");
         savedTitle.setTextSize(18);
@@ -159,6 +169,23 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == IMPORT_JSON) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            try (InputStream input = getContentResolver().openInputStream(data.getData());
+                 ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+                if (input == null) throw new java.io.IOException("파일을 열 수 없습니다.");
+                byte[] chunk = new byte[8192];
+                int read;
+                while ((read = input.read(chunk)) != -1) {
+                    if (buffer.size() + read > 10_000_000) throw new java.io.IOException("파일이 너무 큽니다.");
+                    buffer.write(chunk, 0, read);
+                }
+                boolean imported = RecordingStore.importJson(this, new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+                toast(imported ? "녹화를 별도 항목으로 가져왔습니다." : "지원하지 않는 녹화 파일입니다.");
+                refresh();
+            } catch (java.io.IOException e) { toast("녹화 파일을 읽지 못했습니다."); }
+            return;
+        }
         if (requestCode != EXPORT_JSON) return;
         long id = pendingExportId;
         pendingExportId = -1;
