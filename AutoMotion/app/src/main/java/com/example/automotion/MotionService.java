@@ -29,13 +29,16 @@ public class MotionService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windows;
     private View overlay;
+    private WindowManager.LayoutParams overlayParams;
     private View recordPanel;
     private boolean recording;
+    private boolean previewing;
     private final List<Stroke> strokes = new ArrayList<>();
     private long recordingStart;
     private boolean playing;
     private int runToken;
     private static final String KEY = "recording";
+    private static final int MAX_STROKES = 200;
 
     static class Point {
         float x, y;
@@ -135,29 +138,41 @@ public class MotionService extends AccessibilityService {
             path.lineTo(p.x, p.y);
         }
         long max = GestureDescription.getMaxGestureDuration();
-        long duration = Math.max(1, Math.min(s.duration, max));
+        long duration = Math.max(60, Math.min(s.duration, max));
         return new GestureDescription.Builder()
             .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
     }
 
     private void mirror(Stroke s) {
-        if (!recording || recordPanel == null) return;
+        if (!recording || recordPanel == null || overlay != recordPanel || previewing) return;
+        previewing = true;
         int token = runToken;
-        removeOverlay();
-        GestureDescription gesture = toGesture(s);
-        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription g) { resumeRecording(token); }
-            @Override public void onCancelled(GestureDescription g) { resumeRecording(token); }
-        }, handler);
-        if (!accepted) { resumeRecording(token); toast("이 동작을 아래 앱에 실행하지 못했습니다."); }
+        // Accessibility overlays are trusted; while NOT_TOUCHABLE the target app receives gestures.
+        overlayParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        windows.updateViewLayout(overlay, overlayParams);
+        handler.postDelayed(() -> {
+            if (!recording || token != runToken) return;
+            GestureDescription gesture = toGesture(s);
+            boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription g) { handler.postDelayed(() -> resumeRecording(token), 100); }
+                @Override public void onCancelled(GestureDescription g) {
+                    handler.postDelayed(() -> resumeRecording(token), 100);
+                    toast("터치가 취소됐습니다. 해당 동작을 다시 녹화하세요.");
+                }
+            }, handler);
+            if (!accepted) { resumeRecording(token); toast("이 동작을 아래 앱에 실행하지 못했습니다."); }
+        }, 120);
     }
 
     private void resumeRecording(int token) {
-        if (recording && token == runToken && recordPanel != null)
-            show(recordPanel, -1, -1, Gravity.TOP | Gravity.START);
+        if (recording && token == runToken && overlay == recordPanel && overlayParams != null) {
+            overlayParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            windows.updateViewLayout(overlay, overlayParams);
+        }
+        previewing = false;
     }
 
-    public void stop() { recording = false; recordPanel = null; playing = false; ++runToken; removeOverlay(); }
+    public void stop() { recording = false; previewing = false; recordPanel = null; playing = false; ++runToken; removeOverlay(); }
     public void clearRecording() { stop(); strokes.clear(); write(); }
 
     private void show(View view, int width, int height, int gravity) {
@@ -169,9 +184,10 @@ public class MotionService extends AccessibilityService {
         params.gravity = gravity;
         windows.addView(view, params);
         overlay = view;
+        overlayParams = params;
     }
     private void removeOverlay() {
-        if (overlay != null && windows != null) { windows.removeView(overlay); overlay = null; }
+        if (overlay != null && windows != null) { windows.removeView(overlay); overlay = null; overlayParams = null; }
     }
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
 
@@ -188,11 +204,12 @@ public class MotionService extends AccessibilityService {
         }
         @Override protected void onDraw(Canvas canvas) { super.onDraw(canvas); canvas.drawPath(line, pen); }
         @Override public boolean onTouchEvent(MotionEvent event) {
+            if (previewing) return true;
             int action = event.getActionMasked();
             long now = SystemClock.uptimeMillis();
             float x = event.getRawX(), y = event.getRawY();
             if (action == MotionEvent.ACTION_DOWN) {
-                if (strokes.size() >= 100) { toast("최대 100개 동작까지 저장됩니다."); return true; }
+                if (strokes.size() >= MAX_STROKES) { toast("최대 200개 동작까지 저장됩니다."); return true; }
                 current = new Stroke();
                 current.start = now - recordingStart;
                 current.points.add(new Point(x, y, 0));
@@ -242,7 +259,7 @@ public class MotionService extends AccessibilityService {
         strokes.clear();
         try {
             JSONArray all = new JSONArray(getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]"));
-            for (int i = 0; i < Math.min(all.length(), 100); i++) {
+            for (int i = 0; i < Math.min(all.length(), MAX_STROKES); i++) {
                 JSONObject item = all.getJSONObject(i);
                 Stroke s = new Stroke();
                 s.start = item.getLong("start"); s.duration = item.getLong("duration");
