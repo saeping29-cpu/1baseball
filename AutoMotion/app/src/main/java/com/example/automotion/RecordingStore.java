@@ -140,6 +140,9 @@ final class RecordingStore {
                 if (item.getLong("id") != id) continue;
                 JSONArray steps = item.getJSONArray("steps");
                 if (index < 0 || index >= steps.length() || path.length() == 0) return false;
+                JSONObject backup = new JSONObject(item.toString())
+                    .put("id", System.currentTimeMillis())
+                    .put("name", item.getString("name") + " (교체 전 백업)");
                 JSONObject old = steps.getJSONObject(index);
                 long difference = duration - old.getLong("duration");
                 steps.put(index, new JSONObject().put("start", old.getLong("start"))
@@ -148,6 +151,7 @@ final class RecordingStore {
                     JSONObject next = steps.getJSONObject(j);
                     next.put("start", next.getLong("start") + difference);
                 }
+                all.put(backup);
                 return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
             }
         } catch (JSONException ignored) { }
