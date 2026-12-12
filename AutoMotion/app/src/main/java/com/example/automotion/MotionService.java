@@ -125,8 +125,9 @@ public class MotionService extends AccessibilityService {
     private void dispatch(int index, int round, int times, int token) {
         if (!playing || token != runToken) return;
         if (index == strokes.size()) {
-            if (round + 1 == times) { stop(); toast("재생 완료"); return; }
-            handler.postDelayed(() -> dispatch(0, round + 1, times, token), 500);
+            if (times != -1 && round + 1 >= times) { stop(); toast("재생 완료"); return; }
+            int nextRound = times == -1 ? 0 : round + 1;
+            handler.postDelayed(() -> dispatch(0, nextRound, times, token), 500);
             return;
         }
         Stroke s = strokes.get(index);

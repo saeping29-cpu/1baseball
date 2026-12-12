@@ -7,6 +7,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -15,6 +16,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     private TextView status;
     private EditText repeats;
+    private CheckBox infinite;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -40,13 +42,24 @@ public class MainActivity extends Activity {
         repeats.setText("1");
         repeats.setHint("반복 횟수: 1~100");
         box.addView(repeats);
+        infinite = new CheckBox(this);
+        infinite.setText("무한 반복 (화면의 ■ 중지로 종료)");
+        infinite.setChecked(getPreferences(MODE_PRIVATE).getBoolean("infinite", false));
+        repeats.setEnabled(!infinite.isChecked());
+        infinite.setOnCheckedChangeListener((button, checked) -> {
+            repeats.setEnabled(!checked);
+            getPreferences(MODE_PRIVATE).edit().putBoolean("infinite", checked).apply();
+        });
+        box.addView(infinite);
         add(box, "3. 2초 뒤 재생", v -> {
             MotionService service = MotionService.instance;
             if (service == null) { toast("접근성 서비스를 켜세요."); return; }
-            int count;
-            try { count = Integer.parseInt(repeats.getText().toString()); }
-            catch (NumberFormatException e) { toast("반복 횟수를 숫자로 입력하세요."); return; }
-            if (count < 1 || count > 100) { toast("반복 횟수는 1~100입니다."); return; }
+            int count = -1;
+            if (!infinite.isChecked()) {
+                try { count = Integer.parseInt(repeats.getText().toString()); }
+                catch (NumberFormatException e) { toast("반복 횟수를 숫자로 입력하세요."); return; }
+                if (count < 1 || count > 100) { toast("반복 횟수는 1~100입니다."); return; }
+            }
             if (!service.hasRecording()) { toast("먼저 동작을 녹화하세요."); return; }
             service.play(count);
             moveTaskToBack(true);
