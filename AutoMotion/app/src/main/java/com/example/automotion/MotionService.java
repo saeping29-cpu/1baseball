@@ -305,13 +305,14 @@ public class MotionService extends AccessibilityService {
             return recordingId >= 0 && RecordingStore.saveSteps(this, recordingId, all);
         } catch (JSONException e) { return false; }
     }
-    private JSONArray serializePath(Stroke s) {
+    private JSONArray serializePath(Stroke s) throws JSONException {
         JSONArray path = new JSONArray();
         for (Point p : s.points) path.put(new JSONArray().put(p.x).put(p.y).put(p.ms));
         return path;
     }
     private boolean replace(Stroke replacement) {
-        return RecordingStore.replaceStep(this, replaceId, replaceIndex, serializePath(replacement), replacement.duration);
+        try { return RecordingStore.replaceStep(this, replaceId, replaceIndex, serializePath(replacement), replacement.duration); }
+        catch (JSONException e) { return false; }
     }
     private List<Stroke> parse(JSONArray all) {
         List<Stroke> result = new ArrayList<>();
