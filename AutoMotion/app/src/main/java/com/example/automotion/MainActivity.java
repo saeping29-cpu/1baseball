@@ -113,8 +113,7 @@ public class MainActivity extends Activity {
             catch (NumberFormatException e) { toast("반복 횟수를 숫자로 입력하세요."); return; }
             if (count < 1 || count > 100) { toast("반복 횟수는 1~100입니다."); return; }
         }
-        service.play(id, count);
-        moveTaskToBack(true);
+        if (service.play(id, count)) moveTaskToBack(true);
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }

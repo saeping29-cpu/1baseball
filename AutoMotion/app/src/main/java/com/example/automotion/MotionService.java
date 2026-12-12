@@ -106,9 +106,9 @@ public class MotionService extends AccessibilityService {
         toast("손을 뗄 때마다 아래 앱에도 동작이 실행됩니다.");
     }
 
-    public void play(long id, int times) {
+    public boolean play(long id, int times) {
         List<Stroke> selected = parse(RecordingStore.steps(this, id));
-        if (selected.isEmpty()) { toast("이 녹화에는 실행할 동작이 없습니다."); return; }
+        if (selected.isEmpty()) { toast("이 녹화에는 실행할 동작이 없습니다."); return false; }
         stop();
         playbackStrokes.addAll(selected);
         playing = true;
@@ -118,6 +118,7 @@ public class MotionService extends AccessibilityService {
         stop.setOnClickListener(v -> stop());
         show(stop, -2, -2, Gravity.TOP | Gravity.START);
         handler.postDelayed(() -> dispatch(0, 0, times, token), 2000);
+        return true;
     }
 
     private void dispatch(int index, int round, int times, int token) {
