@@ -36,10 +36,11 @@ public class MotionService extends AccessibilityService {
     private boolean recording;
     private boolean previewing;
     private final List<Stroke> strokes = new ArrayList<>();
+    private final List<Stroke> playbackStrokes = new ArrayList<>();
+    private long recordingId = -1;
     private long recordingStart;
     private boolean playing;
     private int runToken;
-    private static final String KEY = "recording";
     private static final int MAX_STROKES = 200;
 
     static class Point {
@@ -55,40 +56,10 @@ public class MotionService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         instance = this;
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
-        read();
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { stop(); }
     @Override public void onDestroy() { stop(); instance = null; super.onDestroy(); }
-
-    public static int savedCount(Context context) {
-        try { return new JSONArray(context.getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]")).length(); }
-        catch (JSONException e) { return 0; }
-    }
-    public static String savedSummary(Context context) {
-        try {
-            JSONArray all = new JSONArray(context.getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]"));
-            if (all.length() == 0) return "저장된 녹화가 없습니다. 먼저 화면 위에서 동작을 녹화하세요.";
-            StringBuilder result = new StringBuilder();
-            for (int i = 0; i < all.length(); i++) {
-                JSONObject stroke = all.getJSONObject(i);
-                JSONArray points = stroke.getJSONArray("path");
-                if (points.length() == 0) continue;
-                JSONArray start = points.getJSONArray(0);
-                JSONArray end = points.getJSONArray(points.length() - 1);
-                float dx = (float) (end.getDouble(0) - start.getDouble(0));
-                float dy = (float) (end.getDouble(1) - start.getDouble(1));
-                String kind = Math.hypot(dx, dy) < 10 ? "탭" : "드래그";
-                result.append(i + 1).append(". ").append(kind).append(" (")
-                    .append(Math.round(start.getDouble(0))).append(", ").append(Math.round(start.getDouble(1)))
-                    .append(") → (").append(Math.round(end.getDouble(0))).append(", ")
-                    .append(Math.round(end.getDouble(1))).append(") · ")
-                    .append(stroke.getLong("duration")).append("ms\n");
-            }
-            return result.toString();
-        } catch (JSONException e) { return "저장된 녹화를 읽지 못했습니다."; }
-    }
-    public boolean hasRecording() { return !strokes.isEmpty(); }
 
     public void recordAfterDelay() {
         stop();
@@ -99,17 +70,17 @@ public class MotionService extends AccessibilityService {
 
     public void startRecording() {
         stop();
-        if (strokes.size() >= MAX_STROKES) { toast("200개가 저장돼 있습니다. 삭제 후 다시 녹화하세요."); return; }
+        strokes.clear();
+        recordingId = RecordingStore.create(this);
+        if (recordingId < 0) { toast("새 녹화를 저장할 수 없습니다. 저장 공간을 확인하세요."); return; }
         recording = true;
-        long previousEnd = strokes.isEmpty() ? 0 : strokes.get(strokes.size() - 1).start
-            + strokes.get(strokes.size() - 1).duration + 500;
-        recordingStart = SystemClock.uptimeMillis() - previousEnd;
+        recordingStart = SystemClock.uptimeMillis();
         FrameLayout panel = new FrameLayout(this);
         recordPanel = panel;
         DrawView pad = new DrawView(this);
         panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
         recordStatus = new TextView(this);
-        recordStatus.setText("자동 저장: " + strokes.size() + "/200개");
+        recordStatus.setText("새 녹화 자동 저장: 0/200개");
         recordStatus.setTextSize(16);
         recordStatus.setTextColor(Color.BLACK);
         recordStatus.setBackgroundColor(0xDDFFFFFF);
@@ -124,8 +95,9 @@ public class MotionService extends AccessibilityService {
             recordPanel = null;
             recordStatus = null;
             removeOverlay();
-            if (write()) toast("동작 " + strokes.size() + "개 저장됨. 앱으로 돌아가 재생하세요.");
+            if (write()) toast("새 녹화에 동작 " + strokes.size() + "개 저장됨.");
             else toast("저장에 실패했습니다. 저장 공간을 확인하세요.");
+            recordingId = -1;
         });
         FrameLayout.LayoutParams controls = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         controls.setMargins(0, 16, 16, 0);
@@ -134,9 +106,11 @@ public class MotionService extends AccessibilityService {
         toast("손을 뗄 때마다 아래 앱에도 동작이 실행됩니다.");
     }
 
-    public void play(int times) {
-        if (strokes.isEmpty()) return;
+    public void play(long id, int times) {
+        List<Stroke> selected = parse(RecordingStore.steps(this, id));
+        if (selected.isEmpty()) { toast("이 녹화에는 실행할 동작이 없습니다."); return; }
         stop();
+        playbackStrokes.addAll(selected);
         playing = true;
         int token = ++runToken;
         Button stop = new Button(this);
@@ -148,15 +122,15 @@ public class MotionService extends AccessibilityService {
 
     private void dispatch(int index, int round, int times, int token) {
         if (!playing || token != runToken) return;
-        if (index == strokes.size()) {
+        if (index == playbackStrokes.size()) {
             if (times != -1 && round + 1 >= times) { stop(); toast("재생 완료"); return; }
-            int nextRound = times == -1 ? 0 : round + 1;
+            int nextRound = round == Integer.MAX_VALUE ? 1 : round + 1;
             handler.postDelayed(() -> dispatch(0, nextRound, times, token), 500);
             return;
         }
-        Stroke s = strokes.get(index);
+        Stroke s = playbackStrokes.get(index);
         GestureDescription gesture = toGesture(s);
-        long gap = index == 0 ? (round == 0 ? s.start : 0) : Math.max(0, s.start - strokes.get(index - 1).start - strokes.get(index - 1).duration);
+        long gap = index == 0 ? (round == 0 ? s.start : 0) : Math.max(0, s.start - playbackStrokes.get(index - 1).start - playbackStrokes.get(index - 1).duration);
         handler.postDelayed(() -> {
             if (!playing || token != runToken) return;
             boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
@@ -210,8 +184,12 @@ public class MotionService extends AccessibilityService {
         previewing = false;
     }
 
-    public void stop() { recording = false; previewing = false; recordPanel = null; recordStatus = null; playing = false; ++runToken; removeOverlay(); }
-    public void clearRecording() { stop(); strokes.clear(); write(); }
+    public void stop() { recording = false; previewing = false; recordPanel = null; recordStatus = null; playing = false; playbackStrokes.clear(); ++runToken; removeOverlay(); }
+    public boolean deleteRecording(long id) {
+        stop();
+        if (recordingId == id) { recordingId = -1; strokes.clear(); }
+        return RecordingStore.delete(this, id);
+    }
 
     private void show(View view, int width, int height, int gravity) {
         removeOverlay();
@@ -270,7 +248,7 @@ public class MotionService extends AccessibilityService {
                         Stroke finished = current;
                         strokes.add(finished);
                         boolean saved = write();
-                        if (recordStatus != null) recordStatus.setText(saved ? "자동 저장: " + strokes.size() + "/200개" : "저장 실패 · 저장 공간 확인");
+                        if (recordStatus != null) recordStatus.setText(saved ? "새 녹화 자동 저장: " + strokes.size() + "/200개" : "저장 실패 · 저장 공간 확인");
                         handler.post(() -> mirror(finished));
                     }
                     else toast("너무 긴 드래그는 저장되지 않았습니다.");
@@ -292,13 +270,12 @@ public class MotionService extends AccessibilityService {
                 for (Point p : s.points) path.put(new JSONArray().put(p.x).put(p.y).put(p.ms));
                 all.put(item.put("path", path));
             }
-            return getSharedPreferences("motion", MODE_PRIVATE).edit().putString(KEY, all.toString()).commit();
+            return recordingId >= 0 && RecordingStore.saveSteps(this, recordingId, all);
         } catch (JSONException e) { return false; }
     }
-    private void read() {
-        strokes.clear();
+    private List<Stroke> parse(JSONArray all) {
+        List<Stroke> result = new ArrayList<>();
         try {
-            JSONArray all = new JSONArray(getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]"));
             for (int i = 0; i < Math.min(all.length(), MAX_STROKES); i++) {
                 JSONObject item = all.getJSONObject(i);
                 Stroke s = new Stroke();
@@ -308,8 +285,9 @@ public class MotionService extends AccessibilityService {
                     JSONArray p = path.getJSONArray(j);
                     s.points.add(new Point((float)p.getDouble(0), (float)p.getDouble(1), p.getLong(2)));
                 }
-                if (!s.points.isEmpty() && s.duration > 0 && s.duration <= GestureDescription.getMaxGestureDuration()) strokes.add(s);
+                if (!s.points.isEmpty() && s.duration > 0 && s.duration <= GestureDescription.getMaxGestureDuration()) result.add(s);
             }
-        } catch (JSONException e) { strokes.clear(); }
+        } catch (JSONException ignored) { result.clear(); }
+        return result;
     }
 }
