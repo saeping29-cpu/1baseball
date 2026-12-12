@@ -1,0 +1,227 @@
+package com.example.automotion;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
+
+public class MotionService extends AccessibilityService {
+    public static MotionService instance;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private WindowManager windows;
+    private View overlay;
+    private final List<Stroke> strokes = new ArrayList<>();
+    private long recordingStart;
+    private boolean playing;
+    private int runToken;
+    private static final String KEY = "recording";
+
+    static class Point {
+        float x, y;
+        long ms;
+        Point(float x, float y, long ms) { this.x = x; this.y = y; this.ms = ms; }
+    }
+    static class Stroke {
+        long start, duration;
+        List<Point> points = new ArrayList<>();
+    }
+
+    @Override protected void onServiceConnected() {
+        instance = this;
+        windows = (WindowManager) getSystemService(WINDOW_SERVICE);
+        read();
+    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onInterrupt() { stop(); }
+    @Override public void onDestroy() { stop(); instance = null; super.onDestroy(); }
+
+    public static int savedCount(Context context) {
+        try { return new JSONArray(context.getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]")).length(); }
+        catch (JSONException e) { return 0; }
+    }
+    public boolean hasRecording() { return !strokes.isEmpty(); }
+
+    public void recordAfterDelay() {
+        stop();
+        int token = ++runToken;
+        toast("4초 안에 대상 앱을 여세요.");
+        handler.postDelayed(() -> { if (token == runToken) startRecording(); }, 4000);
+    }
+
+    public void startRecording() {
+        stop();
+        strokes.clear();
+        recordingStart = SystemClock.uptimeMillis();
+        FrameLayout panel = new FrameLayout(this);
+        DrawView pad = new DrawView(this);
+        panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
+        Button done = new Button(this);
+        done.setText("녹화 완료");
+        done.setOnClickListener(v -> {
+            removeOverlay();
+            write();
+            toast("동작 " + strokes.size() + "개 저장됨. 앱으로 돌아가 재생하세요.");
+        });
+        FrameLayout.LayoutParams controls = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        controls.setMargins(0, 16, 16, 0);
+        panel.addView(done, controls);
+        show(panel, -1, -1, Gravity.TOP | Gravity.START);
+        toast("화면에 동작을 그리세요. 완료 버튼으로 저장합니다.");
+    }
+
+    public void play(int times) {
+        if (strokes.isEmpty()) return;
+        stop();
+        playing = true;
+        int token = ++runToken;
+        Button stop = new Button(this);
+        stop.setText("■ 중지");
+        stop.setOnClickListener(v -> stop());
+        show(stop, -2, -2, Gravity.TOP | Gravity.START);
+        handler.postDelayed(() -> dispatch(0, 0, times, token), 2000);
+    }
+
+    private void dispatch(int index, int round, int times, int token) {
+        if (!playing || token != runToken) return;
+        if (index == strokes.size()) {
+            if (round + 1 == times) { stop(); toast("재생 완료"); return; }
+            handler.postDelayed(() -> dispatch(0, round + 1, times, token), 500);
+            return;
+        }
+        Stroke s = strokes.get(index);
+        Path path = new Path();
+        Point first = s.points.get(0);
+        path.moveTo(first.x, first.y);
+        for (int i = 1; i < s.points.size(); i++) {
+            Point p = s.points.get(i);
+            path.lineTo(p.x, p.y);
+        }
+        long max = GestureDescription.getMaxGestureDuration();
+        long duration = Math.max(1, Math.min(s.duration, max));
+        GestureDescription gesture = new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
+        long gap = index == 0 ? (round == 0 ? s.start : 0) : Math.max(0, s.start - strokes.get(index - 1).start - strokes.get(index - 1).duration);
+        handler.postDelayed(() -> {
+            if (!playing || token != runToken) return;
+            boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription g) { dispatch(index + 1, round, times, token); }
+                @Override public void onCancelled(GestureDescription g) { if (token == runToken) { stop(); toast("동작이 취소되어 재생을 멈췄습니다."); } }
+            }, handler);
+            if (!accepted) { stop(); toast("터치를 실행할 수 없습니다."); }
+        }, Math.min(gap, 30000));
+    }
+
+    public void stop() { playing = false; ++runToken; removeOverlay(); }
+    public void clearRecording() { stop(); strokes.clear(); write(); }
+
+    private void show(View view, int width, int height, int gravity) {
+        removeOverlay();
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(width, height,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            -3);
+        params.gravity = gravity;
+        windows.addView(view, params);
+        overlay = view;
+    }
+    private void removeOverlay() {
+        if (overlay != null && windows != null) { windows.removeView(overlay); overlay = null; }
+    }
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+
+    private class DrawView extends View {
+        private final Paint pen = new Paint(3);
+        private final Path line = new Path();
+        private Stroke current;
+        DrawView(Context context) {
+            super(context);
+            pen.setColor(Color.rgb(35, 160, 255));
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth(7f);
+            setBackgroundColor(0x25000000);
+        }
+        @Override protected void onDraw(Canvas canvas) { super.onDraw(canvas); canvas.drawPath(line, pen); }
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            long now = SystemClock.uptimeMillis();
+            float x = event.getRawX(), y = event.getRawY();
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (strokes.size() >= 100) { toast("최대 100개 동작까지 저장됩니다."); return true; }
+                current = new Stroke();
+                current.start = now - recordingStart;
+                current.points.add(new Point(x, y, 0));
+                line.moveTo(event.getX(), event.getY());
+                invalidate();
+                return true;
+            }
+            if (current == null) return true;
+            if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                Point previous = current.points.get(current.points.size() - 1);
+                long time = now - recordingStart - current.start;
+                if (action == MotionEvent.ACTION_UP || (time - previous.ms >= 12 && Math.hypot(x - previous.x, y - previous.y) >= 2)) {
+                    current.points.add(new Point(x, y, time));
+                    line.lineTo(event.getX(), event.getY());
+                    invalidate();
+                }
+                if (action == MotionEvent.ACTION_UP) {
+                    current.duration = Math.max(1, time);
+                    if (current.duration <= GestureDescription.getMaxGestureDuration()) strokes.add(current);
+                    else toast("너무 긴 드래그는 저장되지 않았습니다.");
+                    current = null;
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_CANCEL) { current = null; return true; }
+            return true;
+        }
+    }
+
+    private void write() {
+        JSONArray all = new JSONArray();
+        try {
+            for (Stroke s : strokes) {
+                JSONObject item = new JSONObject().put("start", s.start).put("duration", s.duration);
+                JSONArray path = new JSONArray();
+                for (Point p : s.points) path.put(new JSONArray().put(p.x).put(p.y).put(p.ms));
+                all.put(item.put("path", path));
+            }
+            getSharedPreferences("motion", MODE_PRIVATE).edit().putString(KEY, all.toString()).apply();
+        } catch (JSONException e) { toast("저장 실패"); }
+    }
+    private void read() {
+        strokes.clear();
+        try {
+            JSONArray all = new JSONArray(getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]"));
+            for (int i = 0; i < Math.min(all.length(), 100); i++) {
+                JSONObject item = all.getJSONObject(i);
+                Stroke s = new Stroke();
+                s.start = item.getLong("start"); s.duration = item.getLong("duration");
+                JSONArray path = item.getJSONArray("path");
+                for (int j = 0; j < path.length(); j++) {
+                    JSONArray p = path.getJSONArray(j);
+                    s.points.add(new Point((float)p.getDouble(0), (float)p.getDouble(1), p.getLong(2)));
+                }
+                if (!s.points.isEmpty() && s.duration > 0 && s.duration <= GestureDescription.getMaxGestureDuration()) strokes.add(s);
+            }
+        } catch (JSONException e) { strokes.clear(); }
+    }
+}
