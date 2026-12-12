@@ -14,12 +14,17 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 public class MainActivity extends Activity {
     private TextView status;
     private EditText repeats;
     private CheckBox infinite;
     private LinearLayout recordingList;
+    private long pendingExportId = -1;
+    private static final int EXPORT_JSON = 501;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -94,6 +99,26 @@ public class MainActivity extends Activity {
             title.setTextSize(16);
             recordingList.addView(title);
             add(recordingList, "▶ 이 녹화 실행", v -> play(entry.id));
+            add(recordingList, "녹화 추출 (JSON 파일)", v -> export(entry.id));
+            LinearLayout parts = new LinearLayout(this);
+            parts.setOrientation(LinearLayout.VERTICAL);
+            parts.setVisibility(View.GONE);
+            recordingList.addView(parts);
+            add(recordingList, "동작 목록 보기 · 교체", v -> {
+                if (parts.getVisibility() == View.VISIBLE) { parts.setVisibility(View.GONE); return; }
+                parts.removeAllViews();
+                List<String> labels = RecordingStore.stepLabels(this, entry.id);
+                for (int i = 0; i < labels.size(); i++) {
+                    final int index = i;
+                    add(parts, "교체: " + labels.get(i), stepView -> replace(entry.id, index));
+                }
+                if (labels.isEmpty()) {
+                    TextView empty = new TextView(this);
+                    empty.setText("동작이 없습니다.");
+                    parts.addView(empty);
+                }
+                parts.setVisibility(View.VISIBLE);
+            });
             add(recordingList, "이 녹화 삭제", v -> new AlertDialog.Builder(this)
                 .setMessage(entry.name + "을(를) 삭제할까요?")
                 .setNegativeButton("취소", null)
@@ -114,6 +139,37 @@ public class MainActivity extends Activity {
             if (count < 1 || count > 100) { toast("반복 횟수는 1~100입니다."); return; }
         }
         if (service.play(id, count)) moveTaskToBack(true);
+    }
+
+    private void replace(long id, int index) {
+        MotionService service = MotionService.instance;
+        if (service == null) { toast("이 앱의 접근성 서비스를 먼저 켜세요."); return; }
+        service.replaceAfterDelay(id, index);
+        moveTaskToBack(true);
+    }
+
+    private void export(long id) {
+        pendingExportId = id;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "automotion-" + id + ".json");
+        startActivityForResult(intent, EXPORT_JSON);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != EXPORT_JSON) return;
+        long id = pendingExportId;
+        pendingExportId = -1;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        String json = RecordingStore.exportJson(this, id);
+        if (json == null) { toast("녹화를 찾지 못했습니다."); return; }
+        try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+            if (output == null) throw new java.io.IOException("파일을 열 수 없습니다.");
+            output.write(json.getBytes(StandardCharsets.UTF_8));
+            toast("녹화 JSON 파일을 저장했습니다.");
+        } catch (java.io.IOException e) { toast("녹화 파일 저장에 실패했습니다."); }
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }

@@ -35,6 +35,9 @@ public class MotionService extends AccessibilityService {
     private TextView recordStatus;
     private boolean recording;
     private boolean previewing;
+    private boolean replacing;
+    private long replaceId = -1;
+    private int replaceIndex = -1;
     private final List<Stroke> strokes = new ArrayList<>();
     private final List<Stroke> playbackStrokes = new ArrayList<>();
     private long recordingId = -1;
@@ -68,6 +71,24 @@ public class MotionService extends AccessibilityService {
         handler.postDelayed(() -> { if (token == runToken) startRecording(); }, 4000);
     }
 
+    public void replaceAfterDelay(long id, int index) {
+        if (index < 0 || index >= RecordingStore.steps(this, id).length()) {
+            toast("교체할 동작을 찾지 못했습니다."); return;
+        }
+        stop();
+        int token = ++runToken;
+        toast("4초 안에 대상 화면을 여세요. 한 동작을 그리면 교체됩니다.");
+        handler.postDelayed(() -> {
+            if (token != runToken) return;
+            replacing = true;
+            replaceId = id;
+            replaceIndex = index;
+            recording = true;
+            recordingStart = SystemClock.uptimeMillis();
+            showCaptureOverlay();
+        }, 4000);
+    }
+
     public void startRecording() {
         stop();
         strokes.clear();
@@ -75,12 +96,16 @@ public class MotionService extends AccessibilityService {
         if (recordingId < 0) { toast("새 녹화를 저장할 수 없습니다. 저장 공간을 확인하세요."); return; }
         recording = true;
         recordingStart = SystemClock.uptimeMillis();
+        showCaptureOverlay();
+    }
+
+    private void showCaptureOverlay() {
         FrameLayout panel = new FrameLayout(this);
         recordPanel = panel;
         DrawView pad = new DrawView(this);
         panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
         recordStatus = new TextView(this);
-        recordStatus.setText("새 녹화 자동 저장: 0/200개");
+        recordStatus.setText(replacing ? "교체할 동작 1개를 그리세요" : "새 녹화 자동 저장: 0/200개");
         recordStatus.setTextSize(16);
         recordStatus.setTextColor(Color.BLACK);
         recordStatus.setBackgroundColor(0xDDFFFFFF);
@@ -89,8 +114,9 @@ public class MotionService extends AccessibilityService {
         counter.setMargins(16, 16, 0, 0);
         panel.addView(recordStatus, counter);
         Button done = new Button(this);
-        done.setText("저장·종료");
+        done.setText(replacing ? "교체 취소" : "저장·종료");
         done.setOnClickListener(v -> {
+            if (replacing) { stop(); toast("교체를 취소했습니다."); return; }
             recording = false;
             recordPanel = null;
             recordStatus = null;
@@ -103,7 +129,7 @@ public class MotionService extends AccessibilityService {
         controls.setMargins(0, 16, 16, 0);
         panel.addView(done, controls);
         show(panel, -1, -1, Gravity.TOP | Gravity.START);
-        toast("손을 뗄 때마다 아래 앱에도 동작이 실행됩니다.");
+        toast(replacing ? "한 동작을 그리면 해당 부분만 교체됩니다." : "손을 뗄 때마다 아래 앱에도 동작이 실행됩니다.");
     }
 
     public boolean play(long id, int times) {
@@ -185,7 +211,7 @@ public class MotionService extends AccessibilityService {
         previewing = false;
     }
 
-    public void stop() { recording = false; previewing = false; recordPanel = null; recordStatus = null; playing = false; playbackStrokes.clear(); ++runToken; removeOverlay(); }
+    public void stop() { recording = false; previewing = false; replacing = false; replaceId = -1; replaceIndex = -1; recordPanel = null; recordStatus = null; playing = false; playbackStrokes.clear(); ++runToken; removeOverlay(); }
     public boolean deleteRecording(long id) {
         stop();
         if (recordingId == id) { recordingId = -1; strokes.clear(); }
@@ -226,7 +252,7 @@ public class MotionService extends AccessibilityService {
             long now = SystemClock.uptimeMillis();
             float x = event.getRawX(), y = event.getRawY();
             if (action == MotionEvent.ACTION_DOWN) {
-                if (strokes.size() >= MAX_STROKES) { toast("최대 200개 동작까지 저장됩니다."); return true; }
+                if (!replacing && strokes.size() >= MAX_STROKES) { toast("최대 200개 동작까지 저장됩니다."); return true; }
                 current = new Stroke();
                 current.start = now - recordingStart;
                 current.points.add(new Point(x, y, 0));
@@ -247,6 +273,13 @@ public class MotionService extends AccessibilityService {
                     current.duration = Math.max(1, time);
                     if (current.duration <= GestureDescription.getMaxGestureDuration()) {
                         Stroke finished = current;
+                        if (replacing) {
+                            boolean saved = replace(finished);
+                            current = null;
+                            stop();
+                            toast(saved ? "선택한 동작만 교체했습니다." : "교체 저장에 실패했습니다.");
+                            return true;
+                        }
                         strokes.add(finished);
                         boolean saved = write();
                         if (recordStatus != null) recordStatus.setText(saved ? "새 녹화 자동 저장: " + strokes.size() + "/200개" : "저장 실패 · 저장 공간 확인");
@@ -267,12 +300,18 @@ public class MotionService extends AccessibilityService {
         try {
             for (Stroke s : strokes) {
                 JSONObject item = new JSONObject().put("start", s.start).put("duration", s.duration);
-                JSONArray path = new JSONArray();
-                for (Point p : s.points) path.put(new JSONArray().put(p.x).put(p.y).put(p.ms));
-                all.put(item.put("path", path));
+                all.put(item.put("path", serializePath(s)));
             }
             return recordingId >= 0 && RecordingStore.saveSteps(this, recordingId, all);
         } catch (JSONException e) { return false; }
+    }
+    private JSONArray serializePath(Stroke s) {
+        JSONArray path = new JSONArray();
+        for (Point p : s.points) path.put(new JSONArray().put(p.x).put(p.y).put(p.ms));
+        return path;
+    }
+    private boolean replace(Stroke replacement) {
+        return RecordingStore.replaceStep(this, replaceId, replaceIndex, serializePath(replacement), replacement.duration);
     }
     private List<Stroke> parse(JSONArray all) {
         List<Stroke> result = new ArrayList<>();

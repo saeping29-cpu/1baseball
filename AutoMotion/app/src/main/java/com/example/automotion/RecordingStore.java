@@ -74,6 +74,61 @@ final class RecordingStore {
         return new JSONArray();
     }
 
+    static synchronized String exportJson(Context context, long id) {
+        try {
+            JSONArray all = sessions(context);
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject item = all.getJSONObject(i);
+                if (item.getLong("id") == id) return new JSONObject()
+                    .put("format", "automotion-recording-v1")
+                    .put("name", item.getString("name"))
+                    .put("steps", item.getJSONArray("steps")).toString(2);
+            }
+        } catch (JSONException ignored) { }
+        return null;
+    }
+
+    static synchronized List<String> stepLabels(Context context, long id) {
+        List<String> labels = new ArrayList<>();
+        try {
+            JSONArray all = steps(context, id);
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject step = all.getJSONObject(i);
+                JSONArray path = step.getJSONArray("path");
+                if (path.length() == 0) { labels.add((i + 1) + ". 빈 동작"); continue; }
+                JSONArray a = path.getJSONArray(0);
+                JSONArray b = path.getJSONArray(path.length() - 1);
+                double distance = Math.hypot(b.getDouble(0) - a.getDouble(0), b.getDouble(1) - a.getDouble(1));
+                labels.add((i + 1) + ". " + (distance < 10 ? "탭" : "드래그") + " ("
+                    + Math.round(a.getDouble(0)) + "," + Math.round(a.getDouble(1)) + ") · "
+                    + step.getLong("duration") + "ms");
+            }
+        } catch (JSONException ignored) { labels.clear(); }
+        return labels;
+    }
+
+    static synchronized boolean replaceStep(Context context, long id, int index, JSONArray path, long duration) {
+        try {
+            JSONArray all = sessions(context);
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject item = all.getJSONObject(i);
+                if (item.getLong("id") != id) continue;
+                JSONArray steps = item.getJSONArray("steps");
+                if (index < 0 || index >= steps.length() || path.length() == 0) return false;
+                JSONObject old = steps.getJSONObject(index);
+                long difference = duration - old.getLong("duration");
+                steps.put(index, new JSONObject().put("start", old.getLong("start"))
+                    .put("duration", duration).put("path", path));
+                for (int j = index + 1; j < steps.length(); j++) {
+                    JSONObject next = steps.getJSONObject(j);
+                    next.put("start", next.getLong("start") + difference);
+                }
+                return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
+            }
+        } catch (JSONException ignored) { }
+        return false;
+    }
+
     static synchronized boolean saveSteps(Context context, long id, JSONArray steps) {
         try {
             JSONArray all = sessions(context);
