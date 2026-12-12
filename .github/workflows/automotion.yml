@@ -21,6 +21,11 @@ jobs:
         run: |
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Give preview builds a separate app ID
+        if: github.ref != 'refs/heads/main'
+        run: |
+          sed -i "s/applicationId 'com.example.automotion'/applicationId 'com.example.automotion.autosavepreview'/" AutoMotion/app/build.gradle
+          sed -i 's/android:label="오토모션"/android:label="오토모션 저장시험"/' AutoMotion/app/src/main/AndroidManifest.xml
       - name: Build debug APK
         run: gradle -p AutoMotion :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
