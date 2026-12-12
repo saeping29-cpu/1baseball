@@ -17,6 +17,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -31,6 +32,7 @@ public class MotionService extends AccessibilityService {
     private View overlay;
     private WindowManager.LayoutParams overlayParams;
     private View recordPanel;
+    private TextView recordStatus;
     private boolean recording;
     private boolean previewing;
     private final List<Stroke> strokes = new ArrayList<>();
@@ -75,20 +77,31 @@ public class MotionService extends AccessibilityService {
     public void startRecording() {
         stop();
         strokes.clear();
+        write();
         recording = true;
         recordingStart = SystemClock.uptimeMillis();
         FrameLayout panel = new FrameLayout(this);
         recordPanel = panel;
         DrawView pad = new DrawView(this);
         panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
+        recordStatus = new TextView(this);
+        recordStatus.setText("자동 저장: 0/200개");
+        recordStatus.setTextSize(16);
+        recordStatus.setTextColor(Color.BLACK);
+        recordStatus.setBackgroundColor(0xDDFFFFFF);
+        recordStatus.setPadding(12, 10, 12, 10);
+        FrameLayout.LayoutParams counter = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        counter.setMargins(16, 16, 0, 0);
+        panel.addView(recordStatus, counter);
         Button done = new Button(this);
-        done.setText("녹화 완료");
+        done.setText("저장·종료");
         done.setOnClickListener(v -> {
             recording = false;
             recordPanel = null;
+            recordStatus = null;
             removeOverlay();
-            write();
-            toast("동작 " + strokes.size() + "개 저장됨. 앱으로 돌아가 재생하세요.");
+            if (write()) toast("동작 " + strokes.size() + "개 저장됨. 앱으로 돌아가 재생하세요.");
+            else toast("저장에 실패했습니다. 저장 공간을 확인하세요.");
         });
         FrameLayout.LayoutParams controls = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         controls.setMargins(0, 16, 16, 0);
@@ -172,7 +185,7 @@ public class MotionService extends AccessibilityService {
         previewing = false;
     }
 
-    public void stop() { recording = false; previewing = false; recordPanel = null; playing = false; ++runToken; removeOverlay(); }
+    public void stop() { recording = false; previewing = false; recordPanel = null; recordStatus = null; playing = false; ++runToken; removeOverlay(); }
     public void clearRecording() { stop(); strokes.clear(); write(); }
 
     private void show(View view, int width, int height, int gravity) {
@@ -231,6 +244,8 @@ public class MotionService extends AccessibilityService {
                     if (current.duration <= GestureDescription.getMaxGestureDuration()) {
                         Stroke finished = current;
                         strokes.add(finished);
+                        boolean saved = write();
+                        if (recordStatus != null) recordStatus.setText(saved ? "자동 저장: " + strokes.size() + "/200개" : "저장 실패 · 저장 공간 확인");
                         handler.post(() -> mirror(finished));
                     }
                     else toast("너무 긴 드래그는 저장되지 않았습니다.");
@@ -243,7 +258,7 @@ public class MotionService extends AccessibilityService {
         }
     }
 
-    private void write() {
+    private boolean write() {
         JSONArray all = new JSONArray();
         try {
             for (Stroke s : strokes) {
@@ -252,8 +267,8 @@ public class MotionService extends AccessibilityService {
                 for (Point p : s.points) path.put(new JSONArray().put(p.x).put(p.y).put(p.ms));
                 all.put(item.put("path", path));
             }
-            getSharedPreferences("motion", MODE_PRIVATE).edit().putString(KEY, all.toString()).apply();
-        } catch (JSONException e) { toast("저장 실패"); }
+            return getSharedPreferences("motion", MODE_PRIVATE).edit().putString(KEY, all.toString()).commit();
+        } catch (JSONException e) { return false; }
     }
     private void read() {
         strokes.clear();

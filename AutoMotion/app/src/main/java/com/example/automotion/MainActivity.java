@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
             moveTaskToBack(true);
         });
         TextView hint = new TextView(this);
-        hint.setText("녹화를 누른 뒤 4초 안에 대상 앱을 여세요. 손을 떼면 녹화한 동작이 아래 앱에도 실행됩니다. 원하는 화면을 확인하며 다음 동작을 그린 뒤 ‘녹화 완료’를 누르세요.");
+        hint.setText("녹화를 누른 뒤 4초 안에 대상 앱을 여세요. 손을 뗄 때마다 자동 저장되며, 아래 앱에도 동작이 실행됩니다. ‘저장·종료’를 눌러 마칩니다.");
         box.addView(hint);
         repeats = new EditText(this);
         repeats.setInputType(2);
