@@ -1,6 +1,7 @@
 package com.example.automotion;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -10,6 +11,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -17,6 +19,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private EditText repeats;
     private CheckBox infinite;
+    private TextView recordingList;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -51,7 +54,7 @@ public class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("infinite", checked).apply();
         });
         box.addView(infinite);
-        add(box, "3. 2초 뒤 재생", v -> {
+        add(box, "3. 저장 녹화 실행 (2초 뒤)", v -> {
             MotionService service = MotionService.instance;
             if (service == null) { toast("접근성 서비스를 켜세요."); return; }
             int count = -1;
@@ -65,12 +68,24 @@ public class MainActivity extends Activity {
             moveTaskToBack(true);
         });
         add(box, "중지", v -> { if (MotionService.instance != null) MotionService.instance.stop(); });
-        add(box, "녹화 삭제", v -> {
-            if (MotionService.instance != null) MotionService.instance.clearRecording();
-            refresh();
-        });
+        add(box, "녹화 삭제", v -> new AlertDialog.Builder(this)
+            .setMessage("이 앱에 저장된 녹화를 삭제할까요?")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("삭제", (dialog, which) -> {
+                if (MotionService.instance != null) MotionService.instance.clearRecording();
+                refresh();
+            }).show());
+        TextView savedTitle = new TextView(this);
+        savedTitle.setText("저장된 녹화 동작");
+        savedTitle.setTextSize(18);
+        box.addView(savedTitle);
+        recordingList = new TextView(this);
+        recordingList.setTextSize(14);
+        box.addView(recordingList);
         box.setGravity(Gravity.TOP);
-        setContentView(box);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        setContentView(scroll);
     }
 
     private void add(LinearLayout parent, String label, View.OnClickListener callback) {
@@ -85,6 +100,7 @@ public class MainActivity extends Activity {
     private void refresh() {
         if (status != null) status.setText("오토모션 · " + (MotionService.instance == null ? "접근성 서비스 꺼짐" : "접근성 서비스 켜짐")
             + "\n저장된 동작: " + MotionService.savedCount(this) + "개");
+        if (recordingList != null) recordingList.setText(MotionService.savedSummary(this));
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }

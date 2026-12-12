@@ -65,6 +65,29 @@ public class MotionService extends AccessibilityService {
         try { return new JSONArray(context.getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]")).length(); }
         catch (JSONException e) { return 0; }
     }
+    public static String savedSummary(Context context) {
+        try {
+            JSONArray all = new JSONArray(context.getSharedPreferences("motion", MODE_PRIVATE).getString(KEY, "[]"));
+            if (all.length() == 0) return "저장된 녹화가 없습니다. 먼저 화면 위에서 동작을 녹화하세요.";
+            StringBuilder result = new StringBuilder();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject stroke = all.getJSONObject(i);
+                JSONArray points = stroke.getJSONArray("path");
+                if (points.length() == 0) continue;
+                JSONArray start = points.getJSONArray(0);
+                JSONArray end = points.getJSONArray(points.length() - 1);
+                float dx = (float) (end.getDouble(0) - start.getDouble(0));
+                float dy = (float) (end.getDouble(1) - start.getDouble(1));
+                String kind = Math.hypot(dx, dy) < 10 ? "탭" : "드래그";
+                result.append(i + 1).append(". ").append(kind).append(" (")
+                    .append(Math.round(start.getDouble(0))).append(", ").append(Math.round(start.getDouble(1)))
+                    .append(") → (").append(Math.round(end.getDouble(0))).append(", ")
+                    .append(Math.round(end.getDouble(1))).append(") · ")
+                    .append(stroke.getLong("duration")).append("ms\n");
+            }
+            return result.toString();
+        } catch (JSONException e) { return "저장된 녹화를 읽지 못했습니다."; }
+    }
     public boolean hasRecording() { return !strokes.isEmpty(); }
 
     public void recordAfterDelay() {
@@ -76,16 +99,17 @@ public class MotionService extends AccessibilityService {
 
     public void startRecording() {
         stop();
-        strokes.clear();
-        write();
+        if (strokes.size() >= MAX_STROKES) { toast("200개가 저장돼 있습니다. 삭제 후 다시 녹화하세요."); return; }
         recording = true;
-        recordingStart = SystemClock.uptimeMillis();
+        long previousEnd = strokes.isEmpty() ? 0 : strokes.get(strokes.size() - 1).start
+            + strokes.get(strokes.size() - 1).duration + 500;
+        recordingStart = SystemClock.uptimeMillis() - previousEnd;
         FrameLayout panel = new FrameLayout(this);
         recordPanel = panel;
         DrawView pad = new DrawView(this);
         panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
         recordStatus = new TextView(this);
-        recordStatus.setText("자동 저장: 0/200개");
+        recordStatus.setText("자동 저장: " + strokes.size() + "/200개");
         recordStatus.setTextSize(16);
         recordStatus.setTextColor(Color.BLACK);
         recordStatus.setBackgroundColor(0xDDFFFFFF);
