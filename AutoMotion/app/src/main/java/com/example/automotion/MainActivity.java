@@ -62,6 +62,9 @@ public class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("infinite", checked).apply();
         });
         box.addView(infinite);
+        TextView verifyHint = new TextView(this);
+        verifyHint.setText("빠른 재생: 동작 0.5초 뒤 화면 픽셀 3% 이상 변경 확인. 미달이면 0.5초 뒤 같은 동작 재시도. ■ 중지로 언제든 멈춤.");
+        box.addView(verifyHint);
         add(box, "중지", v -> { if (MotionService.instance != null) MotionService.instance.stop(); });
         add(box, "녹화 JSON 파일 가져오기", v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);

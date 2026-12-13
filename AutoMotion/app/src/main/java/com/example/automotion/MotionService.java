@@ -3,14 +3,18 @@ package com.example.automotion;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -44,6 +48,7 @@ public class MotionService extends AccessibilityService {
     private long recordingStart;
     private boolean playing;
     private int runToken;
+    private long lastScreenshotAt;
     private static final int MAX_STROKES = 200;
 
     static class Point {
@@ -135,6 +140,7 @@ public class MotionService extends AccessibilityService {
     public boolean play(long id, int times) {
         List<Stroke> selected = parse(RecordingStore.steps(this, id));
         if (selected.isEmpty()) { toast("이 녹화에는 실행할 동작이 없습니다."); return false; }
+        if (Build.VERSION.SDK_INT < 30) { toast("화면 변화 확인은 안드로이드 11 이상에서 가능합니다."); return false; }
         stop();
         playbackStrokes.addAll(selected);
         playing = true;
@@ -143,32 +149,87 @@ public class MotionService extends AccessibilityService {
         stop.setText("■ 중지");
         stop.setOnClickListener(v -> stop());
         show(stop, -2, -2, Gravity.TOP | Gravity.START);
-        handler.postDelayed(() -> dispatch(0, 0, times, token), 2000);
+        handler.postDelayed(() -> capture(token, frame -> attempt(0, 0, times, token, frame), 0), 2000);
         return true;
     }
 
-    private void dispatch(int index, int round, int times, int token) {
+    private interface FrameCallback { void onFrame(Frame frame); }
+    private static class Frame {
+        final int width, height;
+        final int[] pixels;
+        Frame(int width, int height, int[] pixels) { this.width = width; this.height = height; this.pixels = pixels; }
+    }
+
+    private void capture(int token, FrameCallback callback, int retry) {
+        if (!playing || token != runToken) return;
+        long elapsed = SystemClock.uptimeMillis() - lastScreenshotAt;
+        long delay = Math.max(0, 350 - elapsed);
+        handler.postDelayed(() -> {
+            if (!playing || token != runToken) return;
+            lastScreenshotAt = SystemClock.uptimeMillis();
+            try { takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult result) {
+                    HardwareBuffer buffer = result.getHardwareBuffer();
+                    try {
+                        if (!playing || token != runToken) return;
+                        Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                        if (hardware == null) throw new IllegalStateException("화면 이미지 형식 오류");
+                        Bitmap bitmap = hardware.copy(Bitmap.Config.ARGB_8888, false);
+                        hardware.recycle();
+                        if (bitmap == null) throw new IllegalStateException("화면 이미지 복사 오류");
+                        int width = bitmap.getWidth(), height = bitmap.getHeight();
+                        int[] pixels = new int[width * height];
+                        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+                        bitmap.recycle();
+                        callback.onFrame(new Frame(width, height, pixels));
+                    } catch (RuntimeException e) {
+                        stop(); toast("화면 비교에 실패해 재생을 멈췄습니다.");
+                    } finally { buffer.close(); }
+                }
+                @Override public void onFailure(int errorCode) {
+                    if (!playing || token != runToken) return;
+                    if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retry < 2)
+                        handler.postDelayed(() -> capture(token, callback, retry + 1), 350);
+                    else { stop(); toast("화면 캡처 실패(" + errorCode + "). 재생을 멈췄습니다."); }
+                }
+            }); } catch (RuntimeException e) {
+                stop(); toast("화면 캡처를 시작할 수 없어 재생을 멈췄습니다.");
+            }
+        }, delay);
+    }
+
+    private void attempt(int index, int round, int times, int token, Frame before) {
         if (!playing || token != runToken) return;
         if (index == playbackStrokes.size()) {
             if (times != -1 && round + 1 >= times) { stop(); toast("재생 완료"); return; }
             int nextRound = round == Integer.MAX_VALUE ? 1 : round + 1;
-            handler.postDelayed(() -> dispatch(0, nextRound, times, token), 500);
+            attempt(0, nextRound, times, token, before);
             return;
         }
         Stroke s = playbackStrokes.get(index);
-        GestureDescription gesture = toGesture(s);
-        long gap = index == 0 ? (round == 0 ? s.start : 0) : Math.max(0, s.start - playbackStrokes.get(index - 1).start - playbackStrokes.get(index - 1).duration);
-        handler.postDelayed(() -> {
-            if (!playing || token != runToken) return;
-            boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
-                @Override public void onCompleted(GestureDescription g) { dispatch(index + 1, round, times, token); }
-                @Override public void onCancelled(GestureDescription g) { if (token == runToken) { stop(); toast("동작이 취소되어 재생을 멈췄습니다."); } }
-            }, handler);
-            if (!accepted) { stop(); toast("터치를 실행할 수 없습니다."); }
-        }, Math.min(gap, 30000));
+        GestureDescription gesture = toGesture(s, true);
+        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                handler.postDelayed(() -> capture(token, after -> {
+                    if (!playing || token != runToken) return;
+                    if (before.width != after.width || before.height != after.height) {
+                        stop(); toast("화면 크기가 바뀌어 재생을 멈췄습니다."); return;
+                    }
+                    double changed = PixelComparator.changedFraction(before.pixels, after.pixels);
+                    if (changed >= 0.03) attempt(index + 1, round, times, token, after);
+                    else handler.postDelayed(() -> capture(token,
+                        newBefore -> attempt(index, round, times, token, newBefore), 0), 500);
+                }, 0), 500);
+            }
+            @Override public void onCancelled(GestureDescription g) {
+                if (token == runToken) { stop(); toast("동작이 취소되어 재생을 멈췄습니다."); }
+            }
+        }, handler);
+        if (!accepted) { stop(); toast("터치를 실행할 수 없습니다."); }
     }
 
-    private GestureDescription toGesture(Stroke s) {
+    private GestureDescription toGesture(Stroke s) { return toGesture(s, false); }
+    private GestureDescription toGesture(Stroke s, boolean fast) {
         Path path = new Path();
         Point first = s.points.get(0);
         path.moveTo(first.x, first.y);
@@ -178,6 +239,11 @@ public class MotionService extends AccessibilityService {
         }
         long max = GestureDescription.getMaxGestureDuration();
         long duration = Math.max(60, Math.min(s.duration, max));
+        if (fast) {
+            Point last = s.points.get(s.points.size() - 1);
+            duration = Math.hypot(last.x - first.x, last.y - first.y) < 10
+                ? 60 : Math.max(80, Math.min(250, s.duration / 4));
+        }
         return new GestureDescription.Builder()
             .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
     }
