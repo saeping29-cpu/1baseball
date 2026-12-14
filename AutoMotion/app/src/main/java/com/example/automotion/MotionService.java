@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 11842)
-Total output lines: 929
-
 package com.example.automotion;
 
 import android.accessibilityservice.AccessibilityService;
@@ -405,7 +402,152 @@ public class MotionService extends AccessibilityService {
         windows.getDefaultDisplay().getRealSize(realScreen);
         recordingScreenWidth = realScreen.x;
         recordingScreenHeight = realScreen.y;
-        recordingSta…1842 tokens truncated…llectText(root, text);
+        recordingStart = SystemClock.uptimeMillis();
+        showCaptureOverlay();
+    }
+
+    public boolean isRecording() { return recording; }
+
+    public void stopRecordingAndReturn() {
+        if (!recording) { toast("현재 녹화 중이 아닙니다."); return; }
+        recording = false;
+        previewing = false;
+        if (write()) toast("녹화를 저장했습니다. 목록에서 바로 실행할 수 있습니다.");
+        else toast("녹화 저장에 실패했습니다.");
+        recordingId = -1;
+        recordPanel = null;
+        recordStatus = null;
+        removeOverlay();
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+    }
+
+    private void showCaptureOverlay() {
+        FrameLayout panel = new FrameLayout(this);
+        recordPanel = panel;
+        DrawView pad = new DrawView(this);
+        panel.addView(pad, new FrameLayout.LayoutParams(-1, -1));
+        recordStatus = new TextView(this);
+        recordStatus.setText(replacing ? "교체할 동작 1개를 그리세요" : "새 녹화 자동 저장: 0/200개");
+        recordStatus.setTextSize(16);
+        recordStatus.setTextColor(Color.BLACK);
+        recordStatus.setBackgroundColor(0xDDFFFFFF);
+        recordStatus.setPadding(12, 10, 12, 10);
+        FrameLayout.LayoutParams counter = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        counter.setMargins(16, 16, 0, 0);
+        panel.addView(recordStatus, counter);
+        Button done = new Button(this);
+        done.setText(replacing ? "교체 취소" : "저장하고 앱으로");
+        done.setOnClickListener(v -> {
+            if (replacing) { stop(); toast("교체를 취소했습니다."); return; }
+            stopRecordingAndReturn();
+        });
+        FrameLayout.LayoutParams controls = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        controls.setMargins(0, 16, 16, 0);
+        panel.addView(done, controls);
+        show(panel, -1, -1, Gravity.TOP | Gravity.START);
+        toast(replacing ? "한 동작을 그리면 해당 부분만 교체됩니다." : "손을 뗄 때마다 아래 앱에도 동작이 실행됩니다.");
+    }
+
+    public boolean play(long id, int times) {
+        return playWithReview(id, times, -1, false);
+    }
+
+    public boolean playWithReview(long id, int times, int firstResetStep) {
+        return playWithReview(id, times, firstResetStep, true);
+    }
+
+    private boolean playWithReview(long id, int times, int firstResetStep, boolean watchCards) {
+        List<Stroke> selected = parse(RecordingStore.steps(this, id));
+        if (selected.isEmpty()) { toast("이 녹화에는 실행할 동작이 없습니다."); return false; }
+        if (firstResetStep >= selected.size()) { toast("확인 지점이 녹화 범위를 벗어났습니다."); return false; }
+        stop();
+        android.graphics.Point targetSize = new android.graphics.Point();
+        windows.getDefaultDisplay().getRealSize(targetSize);
+        playbackTargetWidth = targetSize.x; playbackTargetHeight = targetSize.y;
+        int[] recordedSize=RecordingStore.screenSize(this,id);
+        playbackSourceWidth=recordedSize[0]; playbackSourceHeight=recordedSize[1];
+        // Older v1 JSON has no dimensions. Infer the original coordinate extent from its paths.
+        for (Stroke stroke : selected) for (Point point : stroke.points) {
+            playbackSourceWidth = Math.max(playbackSourceWidth, Math.round(point.x) + 1);
+            playbackSourceHeight = Math.max(playbackSourceHeight, Math.round(point.y) + 1);
+        }
+        // Recorded coordinates may not touch the display edges. Use the known tablet capture size when available.
+        playbackSourceWidth = Math.max(playbackSourceWidth, 1920);
+        playbackSourceHeight = Math.max(playbackSourceHeight, 1152);
+        playbackStrokes.addAll(selected);
+        reviewAt = firstResetStep;
+        reviewMode = watchCards;
+        foundWantedCard = false;
+        playbackRound = 0;
+        playbackTimes = times;
+        playing = true;
+        int token = ++runToken;
+        Button stop = new Button(this);
+        stop.setText("■ 중지");
+        stop.setOnClickListener(v -> stop());
+        show(stop, -2, -2, Gravity.TOP | Gravity.START);
+        handler.postDelayed(() -> scheduleStep(0, 0, times, token), 2000);
+        return true;
+    }
+
+    private void scheduleStep(int index, int round, int times, int token) {
+        if (!playing || token != runToken) return;
+        Stroke next = playbackStrokes.get(index);
+        // Keep the recorded idle time, including the lead-in on each loop.
+        long wait = index == 0 ? Math.max(0, next.start) :
+            Math.max(0, next.start - playbackStrokes.get(index - 1).start
+                - playbackStrokes.get(index - 1).duration);
+        handler.postDelayed(() -> attempt(index, round, times, token), wait);
+    }
+
+    private void attempt(int index, int round, int times, int token) {
+        if (!playing || token != runToken) return;
+        if (index == playbackStrokes.size()) {
+            if (approvedRound == round) { stop(); toast("승인한 녹화 구간 실행 완료"); return; }
+            if (times != -1 && round + 1 >= times) { stop(); toast("재생 완료"); return; }
+            int nextRound = round == Integer.MAX_VALUE ? 1 : round + 1;
+            scheduleStep(0, nextRound, times, token);
+            return;
+        }
+        if (index == reviewAt && !reviewPending) {
+            reviewPending = true;
+            inspectBeforeReset(index, round, times, token);
+            return;
+        }
+        if (reviewPending) return;
+        Stroke s = playbackStrokes.get(index);
+        if (reviewMode && isNetworkOrLoadingScreen()) {
+            updateLiveCards(new ArrayList<>(), "로딩/네트워크 대기 중 · 화면이 바뀌면 재개");
+            handler.postDelayed(() -> attempt(index, round, times, token), 300);
+            return;
+        }
+        if (reviewMode && reviewAt < 0 && !foundWantedCard && !pollInFlight) pollForCards(index, round, times, token);
+        GestureDescription gesture = toGesture(s);
+        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                if (index + 1 == playbackStrokes.size())
+                    attempt(index + 1, round, times, token);
+                else if (reviewMode) handler.postDelayed(() -> attempt(index + 1, round, times, token), 120);
+                else scheduleStep(index + 1, round, times, token);
+            }
+            @Override public void onCancelled(GestureDescription g) {
+                // A real touch may cancel an accessibility gesture; retry this step.
+                retryAfterInterruption(index, round, times, token);
+            }
+        }, handler);
+        if (!accepted) retryAfterInterruption(index, round, times, token);
+    }
+
+    private int reviewIndexForWatch() { return reviewAt >= 0 ? reviewAt : 0; }
+
+    private boolean isNetworkOrLoadingScreen() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            StringBuilder text = new StringBuilder();
+            collectText(root, text);
             String s = text.toString().toLowerCase(java.util.Locale.ROOT);
         return s.contains("네트워크") || s.contains("network") || s.contains("로딩")
                 || s.contains("loading") || s.contains("접속 중") || s.contains("데이터 수신")
