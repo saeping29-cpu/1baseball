@@ -81,7 +81,7 @@ final class AutoPilot {
             try { callback.onDecision(decide(image, result)); }
             finally { reader.close(); }
         }).addOnFailureListener(e -> {
-            reader.close(); callback.onDecision(stop("화면 글자 인식 실패"));
+            reader.close(); callback.onDecision(wait("화면 글자 인식 재시도"));
         });
     }
     private Decision decide(Bitmap image, Text result) {
@@ -98,6 +98,13 @@ final class AutoPilot {
             lines.add(line); body.append(line.getText()).append(' ');
         }
         String s = body.toString().toLowerCase(Locale.ROOT);
+        String compactText=s.replaceAll("\\s+","");
+        // These two dialogs have image buttons. OCR can see the dialog text while
+        // missing the blue button, so use its measured position in the game viewport.
+        if(compactText.contains("튜토리얼스킵") && compactText.contains("튜토리얼을스킵합니다"))
+            return point("튜토리얼 건너뛰기 확인",w,h,.554f,.627f);
+        if(compactText.contains("감독을시작하시겠습니까"))
+            return point("구단·주력 선수 확인",w,h,.556f,.719f);
         if (s.contains("networking") || s.contains("loading") || s.contains("로딩") || s.contains("네트워크"))
             return wait("네트워크/로딩 대기");
         String label = s.replaceAll("[0-9\\s]", "");
@@ -196,7 +203,7 @@ final class AutoPilot {
         if (s.contains("감독을 시작하시겠습니까") ||
             (s.contains("선택 구단") && s.contains("주력 타자") && s.contains("주력 투수"))) {
             clubConfirmed=true;
-            return point("구단·주력 선수 확인",w,h,.61f,.766f);
+            return point("구단·주력 선수 확인",w,h,.556f,.719f);
         }
         if (s.contains("선수정보") || (s.contains("파워") && s.contains("정확") && s.contains("선택"))) {
             if (!playerDetailSelected) {
@@ -207,7 +214,7 @@ final class AutoPilot {
         }
         if (s.contains("튜토리얼") && s.contains("스킵") && stage < 10) {
             introductionSkipped=true;
-            return point("튜토리얼 건너뛰기 확인",w,h,.61f,.67f);
+            return point("튜토리얼 건너뛰기 확인",w,h,.554f,.627f);
         }
         if (s.contains("스킵") && stage < 10) {
             introductionSkipped=true;
@@ -371,7 +378,6 @@ final class AutoPilot {
             else if(lineupSwapStep==4) lineupSwapStep=5;
             return new Decision("닫기 X",close,false,false,false);
         }
-        if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
         boolean premiumScoutText=s.replace(" ","").contains("프리미엄스카우트") || s.contains("premium scout");
         if(premiumScoutText && !premiumScoutEntered) {
             premiumScoutEntered=true;
@@ -380,7 +386,7 @@ final class AutoPilot {
         boolean scoutDrawControls=s.contains("10회") || s.contains("무료") || s.contains("뽑기");
         if(premiumScoutEntered && !premiumScoutBottomReached
             && (premiumScoutText || s.contains("스카우트") || s.contains("선수 뽑기") || scoutDrawControls)) {
-            if(scoutScrollCount==0 || !scoutDrawControls) {
+            if(scoutScrollCount<3 || !scoutDrawControls) {
                 if(scoutScrollCount>=8) return stop("프리미엄 스카우트 화면 끝을 찾지 못함");
                 scoutScrollCount++;
                 return swipeUp(w,h,"프리미엄 스카우트 목록 끝으로 이동 "+scoutScrollCount);
@@ -407,6 +413,7 @@ final class AutoPilot {
             scoutDone=true;
             if(!comboStarted) return tapAt(lines,"뒤로가기","스카우트 종료 후 임팩트 조합",w,h,.50f,.985f);
         }
+        if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
         if (s.contains("퀵 메뉴")) {
             if(stage==10) return tap(lines,"설정","게임 설정 열기",w,h);
@@ -491,7 +498,7 @@ final class AutoPilot {
     private Decision tapAt(List<Text.Line> lines,String keyword,String message,int w,int h,float x,float y) {
         for(int i=lines.size()-1;i>=0;i--) {
             Text.Line line=lines.get(i); Rect b=line.getBoundingBox();
-            if(b!=null && line.getText().replace(" ","").contains(keyword))
+            if(b!=null && line.getText().replace(" ","").contains(keyword.replace(" ","")))
                 return new Decision(message,b,false,false,false);
         }
         return point(message+" · 화면 위치 보정",w,h,x,y);

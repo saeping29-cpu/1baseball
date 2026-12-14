@@ -159,7 +159,11 @@ public class MotionService extends AccessibilityService {
                     if(decision.tap==null) {copy.recycle();pilotPause("터치 위치 없음");return;}
                     pilotLastTap=SystemClock.uptimeMillis();
                     if(decision.swipe) {copy.recycle();swipePilot(decision.tap,token);}
-                    else {tapPilot(decision.tap,token,copy);copy.recycle();}
+                    else {
+                        boolean retryTap=!(decision.message.contains("카드 선택")
+                            || (decision.message.contains("선택") && !decision.message.contains("확인")));
+                        tapPilot(decision.tap,token,copy,retryTap);copy.recycle();
+                    }
                 });
             }
         });
@@ -188,7 +192,7 @@ public class MotionService extends AccessibilityService {
             @Override public void onCancelled(GestureDescription g) {pilotPause("스크롤 동작이 취소됨");}
         },handler)) pilotPause("스크롤 동작 실행 실패");
     }
-    private void tapPilot(android.graphics.Rect box,int token,Bitmap beforeFrame) {
+    private void tapPilot(android.graphics.Rect box,int token,Bitmap beforeFrame,boolean retryTap) {
         android.graphics.Point screen=new android.graphics.Point();
         windows.getDefaultDisplay().getRealSize(screen);
         int tapX=Math.max(1,Math.min(screen.x-2,Math.round(box.centerX()*screen.x/(float)Math.max(1,pilotFrameWidth))));
@@ -200,13 +204,13 @@ public class MotionService extends AccessibilityService {
             .addStroke(new GestureDescription.StrokeDescription(p,0,65)).build();
         if(!dispatchGesture(gesture,new GestureResultCallback(){
             @Override public void onCompleted(GestureDescription g) {
-                handler.postDelayed(() -> verifyPilotTap(baseline,gesture,token),500);
+                handler.postDelayed(() -> verifyPilotTap(baseline,gesture,token,retryTap),500);
             }
             @Override public void onCancelled(GestureDescription g) {pilotPause("터치가 취소됨");}
         },handler)) pilotPause("터치 실행 실패");
     }
 
-    private void verifyPilotTap(TapSnapshot before,GestureDescription gesture,int token) {
+    private void verifyPilotTap(TapSnapshot before,GestureDescription gesture,int token,boolean retryTap) {
         if(pilot==null || token!=pilotToken) return;
         takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback() {
             @Override public void onFailure(int errorCode) { scanPilot(token); }
@@ -221,7 +225,7 @@ public class MotionService extends AccessibilityService {
                 }
                 boolean unchanged=before.changedFraction(after)<0.03;
                 after.recycle();
-                if(!unchanged) { scanPilot(token); return; }
+                if(!unchanged || !retryTap) { scanPilot(token); return; }
                 if(pilotStatus!=null) pilotStatus.setText("화면 변화 없음 · 탭 1회 재시도");
                 pilotLastTap=SystemClock.uptimeMillis();
                 if(!dispatchGesture(gesture,new GestureResultCallback(){
