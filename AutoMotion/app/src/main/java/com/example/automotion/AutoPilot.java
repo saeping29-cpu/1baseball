@@ -54,8 +54,10 @@ final class AutoPilot {
     private boolean comboAwaitingResult;
     private boolean protectionDeselected;
     private boolean comboStarted;
-    private boolean attendanceClaimed;
+    private boolean attendanceSkipped;
     private int attendanceCloseAttempts;
+    private boolean premiumScoutEntered;
+    private boolean premiumScoutBottomReached;
     private boolean matchedNamedTarget;
     private static final String[][] TARGETS = {
         {"김도영", "빅게임헌터"}, {"추신수", "빅게임헌터"}, {"봉중근", "가을사나이"},
@@ -144,7 +146,8 @@ final class AutoPilot {
             reserveCardChosen=false;
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
-            attendanceClaimed=false; attendanceCloseAttempts=0;
+            attendanceSkipped=false; attendanceCloseAttempts=0;
+            premiumScoutEntered=false; premiumScoutBottomReached=false;
             teamTapped=true;
             Decision select=tap(lines,"선택","구단 선택 확인",w,h);
             return select.stop ? point("구단 선택 확인",w,h,.62f,.875f) : select;
@@ -180,7 +183,7 @@ final class AutoPilot {
         if (s.contains("감독을 시작하시겠습니까") ||
             (s.contains("선택 구단") && s.contains("주력 타자") && s.contains("주력 투수"))) {
             clubConfirmed=true;
-            return tapAt(lines,"확인","구단·주력 선수 확인",w,h,.61f,.74f);
+            return point("구단·주력 선수 확인",w,h,.61f,.766f);
         }
         if (s.contains("선수정보") || (s.contains("파워") && s.contains("정확") && s.contains("선택"))) {
             if (!playerDetailSelected) {
@@ -189,21 +192,22 @@ final class AutoPilot {
             }
             return wait("선수 선택 후 다음 단계 대기");
         }
+        if (s.contains("튜토리얼") && s.contains("스킵") && stage < 10) {
+            introductionSkipped=true;
+            return point("튜토리얼 건너뛰기 확인",w,h,.61f,.67f);
+        }
         if (s.contains("스킵") && stage < 10) {
             introductionSkipped=true;
             return tap(lines,"스킵","튜토리얼 건너뛰기",w,h);
         }
-        if (s.replace(" ","").contains("출석체크") && !s.contains("출석 보상")) {
-            if(!attendanceClaimed) {
-                attendanceClaimed=true;
-                return point("첫째 날 출석 티켓 받기",w,h,.30f,.33f);
-            }
+        String compact=s.replace(" ","");
+        if (compact.contains("출석체크") || (s.contains("출석")
+            && (s.contains("보상") || s.contains("받기") || s.contains("티켓")))) {
+            attendanceSkipped=true;
+            Rect attendanceX=closeMark(lines,w,h);
+            if(attendanceX!=null) return new Decision("출석 보상 건너뛰기 X",attendanceX,false,false,false);
             attendanceCloseAttempts++;
-            return point("출석창 닫고 스카우트로 이동",w,h,.50f,.96f);
-        }
-        if (s.contains("출석") && (s.contains("받기") || s.contains("보상") || s.contains("티켓"))) {
-            if (s.contains("받기")) return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"출석·티켓 보상 받기",w,h);
-            return tapFirst(lines,new String[]{"확인","받기","닫기"},"출석 보상 확인",w,h);
+            return point("출석을 건너뛰고 창 닫기",w,h,.50f,.96f);
         }
         if (s.contains("티켓") && (s.contains("보상") || s.contains("받기") || s.contains("획득")))
             return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"티켓 보상 받기",w,h);
@@ -249,6 +253,10 @@ final class AutoPilot {
         }
         if (s.contains("구매") && s.contains("확인"))
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
+        if (s.contains("라인업") || (s.contains("타자") && s.contains("투수"))) {
+            Rect lineupX=closeMark(lines,w,h);
+            if(lineupX!=null) return new Decision("라인업 X 닫기",lineupX,false,false,false);
+        }
         if (s.contains("자동 교체") && s.contains("타순 변경")) {
             Rect impact = greenCard(image);
             return impact == null ? stop("라인업 임팩트 카드를 특정하지 못함") :
@@ -298,11 +306,29 @@ final class AutoPilot {
         Rect close=closeMark(lines,w,h);
         if(close!=null) return new Decision("닫기 X",close,false,false,false);
         if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
-        if (s.contains("고급 스카우트") || s.contains("선수 스카우트")) {
+        boolean premiumScoutText=s.replace(" ","").contains("프리미엄스카우트") || s.contains("premium scout");
+        if(premiumScoutText && !premiumScoutEntered) {
+            premiumScoutEntered=true;
+            return tapAt(lines,"프리미엄 스카우트","프리미엄 스카우트 선택",w,h,.50f,.50f);
+        }
+        boolean scoutDrawControls=s.contains("10회") || s.contains("무료") || s.contains("뽑기");
+        if(premiumScoutEntered && !premiumScoutBottomReached
+            && (premiumScoutText || s.contains("스카우트") || s.contains("선수 뽑기") || scoutDrawControls)) {
+            if(scoutScrollCount==0 || !scoutDrawControls) {
+                if(scoutScrollCount>=8) return stop("프리미엄 스카우트 화면 끝을 찾지 못함");
+                scoutScrollCount++;
+                return swipeUp(w,h,"프리미엄 스카우트 목록 끝으로 이동 "+scoutScrollCount);
+            }
+            premiumScoutBottomReached=true;
+        }
+        if (s.contains("고급 스카우트") || s.contains("선수 스카우트")
+            || (premiumScoutEntered && (s.contains("10회") || s.contains("무료") || s.contains("뽑기")))) {
             if(!s.contains("고급 스카우트")) {
-                if(scoutScrollCount>=8) return stop("고급 스카우트 항목을 찾지 못함");
+                if(!premiumScoutEntered && scoutScrollCount>=8) return stop("고급 스카우트 항목을 찾지 못함");
+                if(!premiumScoutEntered) {
                 scoutScrollCount++;
                 return swipeUp(w,h,"고급 스카우트 찾는 중 "+scoutScrollCount);
+                }
             }
             if(!scoutTenDone) {
                 scoutTenDone=true;
@@ -324,7 +350,8 @@ final class AutoPilot {
         if (scoutDone && !comboStarted && s.contains("스카우트"))
             return point("퀵 메뉴 열기",w,h,.025f,.08f);
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
-            || (attendanceClaimed && !s.contains("선수 스카우트") && !s.contains("고급 스카우트"))))
+            || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
+                && !s.contains("프리미엄 스카우트"))))
             return tap(lines,"스카우트","스카우트 메뉴 열기",w,h);
         if (comboStarted && (s.contains("조합") || s.contains("보관 선수"))) {
             return tapAt(lines,"조합","임팩트 조합 화면 복귀",w,h,.80f,.95f);
@@ -426,13 +453,17 @@ final class AutoPilot {
         return best;
     }
     private Rect closeMark(List<Text.Line> lines,int w,int h) {
-        boolean closeContext=false;
+        boolean closeContext=false, batterTab=false, pitcherTab=false;
         // Fast-dismiss only obvious dialogs and the daily check-in sheet.
         for(Text.Line line:lines) {
             String t=line.getText().replace(" ","");
             if(t.contains("출석") || t.contains("보상") || t.contains("보호권") || t.contains("보호아이템")
-                || t.contains("이벤트") || t.contains("공지") || t.contains("퀵메뉴") || t.contains("공유하기")) closeContext=true;
+                || t.contains("이벤트") || t.contains("공지") || t.contains("퀵메뉴") || t.contains("공유하기")
+                || t.contains("라인업")) closeContext=true;
+            if(t.contains("타자")) batterTab=true;
+            if(t.contains("투수")) pitcherTab=true;
         }
+        if(batterTab && pitcherTab) closeContext=true;
         if(!closeContext) return null;
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox(); if(b==null) continue;

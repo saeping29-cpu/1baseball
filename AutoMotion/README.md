@@ -81,7 +81,7 @@ New recordings store physical display width and height alongside touch paths. Pl
 
 ## Screenshot-guided reroll flow update
 
-The screen pilot now follows the supplied Baseball game screenshots: claim the first attendance reward, scroll to the advanced scout section, request one 10-player draw and two free draws, then combine two ordinary cards with one Impact card. The first combination confirms the preselected Impact protection item; later combinations deselect it. The pilot closes visible X controls and confirmation dialogs, stops when the configured target player and OVR are recognized, and otherwise returns to the next combination. This flow still needs validation on the Lenovo tablet; OCR may miss button labels, card grades, or the Impact frame, and a wrong screen layout can make coordinate fallbacks inaccurate.
+The screen pilot now skips the attendance claim, enters the premium scout, scrolls through its list, and then follows the existing draw and card-review route. It uses centered touch points for the supplied team-confirmation and tutorial-skip dialogs, retries a tap once if the tapped screen area changes by less than 3%, and can close a visible X on batter or pitcher lineup screens. The flow still needs validation on the Lenovo tablet; OCR may miss button labels or the X, and the retry is only a visual change check, not proof that the game accepted the action.
 
 ## Target Impact cards
 

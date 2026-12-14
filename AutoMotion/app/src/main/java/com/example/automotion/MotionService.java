@@ -75,6 +75,38 @@ public class MotionService extends AccessibilityService {
     private int pilotFrameWidth;
     private int pilotFrameHeight;
 
+    private static final class TapSnapshot {
+        final int width, height, left, top, regionWidth, regionHeight;
+        final int[] pixels = new int[32 * 24];
+        TapSnapshot(Bitmap image, int centerX, int centerY) {
+            width=image.getWidth(); height=image.getHeight();
+            regionWidth=Math.max(160,width/5); regionHeight=Math.max(120,height/5);
+            left=Math.max(0,Math.min(width-1,centerX-regionWidth/2));
+            top=Math.max(0,Math.min(height-1,centerY-regionHeight/2));
+            for(int row=0;row<24;row++) for(int col=0;col<32;col++) {
+                int x=Math.min(width-1,left+(col*regionWidth/32));
+                int y=Math.min(height-1,top+(row*regionHeight/24));
+                pixels[row*32+col]=image.getPixel(x,y);
+            }
+        }
+        double changedFraction(Bitmap after) {
+            if(after.getWidth()!=width || after.getHeight()!=height) return 1.0;
+            int changed=0, sampled=0;
+            for(int row=0;row<24;row++) for(int col=0;col<32;col++) {
+                int x=Math.min(width-1,left+(col*regionWidth/32));
+                int y=Math.min(height-1,top+(row*regionHeight/24));
+                // The live status overlay occupies the top-right corner; ignore it.
+                if(width>height && x>width*.78 && y<height*.18) continue;
+                int a=pixels[row*32+col], b=after.getPixel(x,y);
+                int delta=Math.abs(Color.red(a)-Color.red(b))+Math.abs(Color.green(a)-Color.green(b))
+                    +Math.abs(Color.blue(a)-Color.blue(b));
+                if(delta>=72) changed++;
+                sampled++;
+            }
+            return sampled==0?0:(double)changed/sampled;
+        }
+    }
+
     public void startAutoPilot() {
         stop();
         pilot = new AutoPilot();
@@ -112,20 +144,20 @@ public class MotionService extends AccessibilityService {
                 AutoPilot active=pilot;
                 if(active==null || token!=pilotToken) { copy.recycle(); return; }
                 active.inspect(copy, decision -> {
-                    copy.recycle();
-                    if(token!=pilotToken || pilot!=active) return;
+                    if(token!=pilotToken || pilot!=active) { copy.recycle(); return; }
                     pilotStatus.setText(decision.message);
-                    if(decision.stop) { pilotPause(decision.message); return; }
-                    if(decision.wait) {handler.postDelayed(() -> scanPilot(token),450);return;}
+                    if(decision.stop) { copy.recycle(); pilotPause(decision.message); return; }
+                    if(decision.wait) {copy.recycle();handler.postDelayed(() -> scanPilot(token),450);return;}
                     if(decision.resetText) {
+                        copy.recycle();
                         if(!setResetText()) pilotPause("초기화 입력칸을 찾지 못함");
                         else handler.postDelayed(() -> scanPilot(token),500);
                         return;
                     }
-                    if(decision.tap==null) {pilotPause("터치 위치 없음");return;}
+                    if(decision.tap==null) {copy.recycle();pilotPause("터치 위치 없음");return;}
                     pilotLastTap=SystemClock.uptimeMillis();
-                    if(decision.swipe) swipePilot(decision.tap,token);
-                    else tapPilot(decision.tap,token);
+                    if(decision.swipe) {copy.recycle();swipePilot(decision.tap,token);}
+                    else {tapPilot(decision.tap,token,copy);copy.recycle();}
                 });
             }
         });
@@ -147,21 +179,50 @@ public class MotionService extends AccessibilityService {
             @Override public void onCancelled(GestureDescription g) {pilotPause("스크롤 동작이 취소됨");}
         },handler)) pilotPause("스크롤 동작 실행 실패");
     }
-    private void tapPilot(android.graphics.Rect box,int token) {
+    private void tapPilot(android.graphics.Rect box,int token,Bitmap beforeFrame) {
         android.graphics.Point screen=new android.graphics.Point();
         windows.getDefaultDisplay().getRealSize(screen);
         int tapX=Math.max(1,Math.min(screen.x-2,Math.round(box.centerX()*screen.x/(float)Math.max(1,pilotFrameWidth))));
         int tapY=Math.max(1,Math.min(screen.y-2,Math.round(box.centerY()*screen.y/(float)Math.max(1,pilotFrameHeight))));
+        TapSnapshot baseline=new TapSnapshot(beforeFrame,box.centerX(),box.centerY());
         if(pilotStatus!=null) pilotStatus.setText("터치 시도 ("+tapX+", "+tapY+") · "+pilotStatus.getText());
         Path p=new Path();p.moveTo(tapX,tapY);
         GestureDescription gesture=new GestureDescription.Builder()
             .addStroke(new GestureDescription.StrokeDescription(p,0,65)).build();
         if(!dispatchGesture(gesture,new GestureResultCallback(){
             @Override public void onCompleted(GestureDescription g) {
-                handler.postDelayed(() -> scanPilot(token),400);
+                handler.postDelayed(() -> verifyPilotTap(baseline,gesture,token),500);
             }
             @Override public void onCancelled(GestureDescription g) {pilotPause("터치가 취소됨");}
         },handler)) pilotPause("터치 실행 실패");
+    }
+
+    private void verifyPilotTap(TapSnapshot before,GestureDescription gesture,int token) {
+        if(pilot==null || token!=pilotToken) return;
+        takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback() {
+            @Override public void onFailure(int errorCode) { scanPilot(token); }
+            @Override public void onSuccess(ScreenshotResult result) {
+                HardwareBuffer buffer=result.getHardwareBuffer();
+                Bitmap wrapped=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
+                Bitmap after=wrapped==null?null:wrapped.copy(Bitmap.Config.ARGB_8888,false);
+                buffer.close();
+                if(after==null || pilot==null || token!=pilotToken) {
+                    if(after!=null) after.recycle();
+                    scanPilot(token); return;
+                }
+                boolean unchanged=before.changedFraction(after)<0.03;
+                after.recycle();
+                if(!unchanged) { scanPilot(token); return; }
+                if(pilotStatus!=null) pilotStatus.setText("화면 변화 없음 · 탭 1회 재시도");
+                pilotLastTap=SystemClock.uptimeMillis();
+                if(!dispatchGesture(gesture,new GestureResultCallback(){
+                    @Override public void onCompleted(GestureDescription g) {
+                        handler.postDelayed(() -> scanPilot(token),500);
+                    }
+                    @Override public void onCancelled(GestureDescription g) { pilotPause("재시도 터치가 취소됨"); }
+                },handler)) pilotPause("재시도 터치 실행 실패");
+            }
+        });
     }
     private boolean setResetText() {
         AccessibilityNodeInfo root=getRootInActiveWindow();

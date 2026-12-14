@@ -70,6 +70,9 @@ public class MainActivity extends Activity {
         TextView verifyHint = new TextView(this);
         verifyHint.setText("빠른 리세 재생: 녹화한 확인 탭은 바로 이어갑니다. 로딩 중 기다리며 결과 카드의 이름·등급·OVR을 화면 위에 표시합니다. OVR 76 이상 초록/시그니처면 중지합니다. 결과 카드에서 멈춘 뒤 초기화는 직접 승인하세요.");
         box.addView(verifyHint);
+        TextView pilotHint = new TextView(this);
+        pilotHint.setText("화면 판단 자동 진행: 구단 확인과 튜토리얼 건너뛰기를 처리하고 출석은 건너뜁니다. 프리미엄 스카우트를 선택해 목록을 내린 뒤 진행합니다. 터치 후 화면 변화가 거의 없으면 한 번 재시도하고, 타자·투수 라인업의 X를 닫습니다. 실제 기기에서 동작을 확인하세요.");
+        box.addView(pilotHint);
         add(box, "화면 판단 자동 진행 (실험)", v -> {
             MotionService service = MotionService.instance;
             if (service == null) { toast("먼저 접근성 서비스를 켜세요."); return; }
