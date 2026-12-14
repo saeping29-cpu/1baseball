@@ -152,6 +152,7 @@ final class AutoPilot {
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
             protectionTicketChosen=false;
+            lineupSwapStep=0;
             attendanceSkipped=false; attendanceCloseAttempts=0;
             premiumScoutEntered=false; premiumScoutBottomReached=false;
             teamTapped=true;
@@ -328,7 +329,11 @@ final class AutoPilot {
             }
         }
         Rect close=closeMark(lines,w,h);
-        if(close!=null) return new Decision("닫기 X",close,false,false,false);
+        if(close!=null) {
+            if(lineupSwapStep==1) lineupSwapStep=2;
+            else if(lineupSwapStep==4) lineupSwapStep=5;
+            return new Decision("닫기 X",close,false,false,false);
+        }
         if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
         boolean premiumScoutText=s.replace(" ","").contains("프리미엄스카우트") || s.contains("premium scout");
         if(premiumScoutText && !premiumScoutEntered) {
