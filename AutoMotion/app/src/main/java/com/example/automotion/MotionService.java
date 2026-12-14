@@ -4,13 +4,16 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.HardwareBuffer;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -37,7 +40,9 @@ public class MotionService extends AccessibilityService {
     private long recordingStart;
     private boolean playing;
     private int runToken;
+    private long lastScreenshotRequest;
     private static final String KEY = "recording";
+    private static final String RETRY_UNCHANGED_TAP = "retry_unchanged_tap";
     private static final int MAX_STROKES = 200;
 
     static class Point {
@@ -64,6 +69,14 @@ public class MotionService extends AccessibilityService {
         catch (JSONException e) { return 0; }
     }
     public boolean hasRecording() { return !strokes.isEmpty(); }
+
+    public static boolean retryUnchangedTap(Context context) {
+        return context.getSharedPreferences("motion", MODE_PRIVATE).getBoolean(RETRY_UNCHANGED_TAP, true);
+    }
+
+    public static void setRetryUnchangedTap(Context context, boolean enabled) {
+        context.getSharedPreferences("motion", MODE_PRIVATE).edit().putBoolean(RETRY_UNCHANGED_TAP, enabled).apply();
+    }
 
     public void recordAfterDelay() {
         stop();
@@ -121,12 +134,92 @@ public class MotionService extends AccessibilityService {
         long gap = index == 0 ? (round == 0 ? s.start : 0) : Math.max(0, s.start - strokes.get(index - 1).start - strokes.get(index - 1).duration);
         handler.postDelayed(() -> {
             if (!playing || token != runToken) return;
-            boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
-                @Override public void onCompleted(GestureDescription g) { dispatch(index + 1, round, times, token); }
-                @Override public void onCancelled(GestureDescription g) { if (token == runToken) { stop(); toast("동작이 취소되어 재생을 멈췄습니다."); } }
-            }, handler);
-            if (!accepted) { stop(); toast("터치를 실행할 수 없습니다."); }
+            boolean checkTap = isTap(s) && retryUnchangedTap(this);
+            if (checkTap && android.os.Build.VERSION.SDK_INT >= 30) {
+                captureScreen(before -> {
+                    if (!playing || token != runToken) { if (before != null) before.recycle(); return; }
+                    sendGesture(gesture, () -> {
+                        if (before == null) { dispatch(index + 1, round, times, token); return; }
+                        handler.postDelayed(() -> captureScreen(after -> {
+                            if (!playing || token != runToken) { before.recycle(); if (after != null) after.recycle(); return; }
+                            if (after == null) { before.recycle(); dispatch(index + 1, round, times, token); return; }
+                            Point touch = s.points.get(0);
+                            boolean changed = changedPixels(before, after, (int) touch.x, (int) touch.y) >= 0.03;
+                            if (before != null) before.recycle();
+                            if (after != null) after.recycle();
+                            if (changed) {
+                                dispatch(index + 1, round, times, token);
+                            } else {
+                                toast("화면 변화가 없어 탭을 한 번 더 시도합니다.");
+                                sendGesture(gesture, () -> dispatch(index + 1, round, times, token));
+                            }
+                        }), 500);
+                    }, token);
+                });
+            } else {
+                sendGesture(gesture, () -> dispatch(index + 1, round, times, token), token);
+            }
         }, Math.min(gap, 30000));
+    }
+
+    private boolean isTap(Stroke stroke) {
+        if (stroke.points.size() < 2) return true;
+        Point first = stroke.points.get(0);
+        for (Point point : stroke.points) if (Math.hypot(point.x - first.x, point.y - first.y) > 18) return false;
+        return stroke.duration < 500;
+    }
+
+    private interface BitmapCallback { void done(Bitmap bitmap); }
+    private void captureScreen(BitmapCallback callback) {
+        if (android.os.Build.VERSION.SDK_INT < 30) { callback.done(null); return; }
+        long wait = Math.max(0, 500 - (SystemClock.uptimeMillis() - lastScreenshotRequest));
+        handler.postDelayed(() -> captureScreenNow(callback), wait);
+    }
+
+    private void captureScreenNow(BitmapCallback callback) {
+        lastScreenshotRequest = SystemClock.uptimeMillis();
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, command -> handler.post(command), new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult result) {
+                    Bitmap bitmap = null;
+                    HardwareBuffer buffer = result.getHardwareBuffer();
+                    try {
+                        Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                        if (hardware != null) bitmap = hardware.copy(Bitmap.Config.ARGB_8888, false);
+                    } catch (RuntimeException ignored) { }
+                    finally { if (buffer != null) buffer.close(); }
+                    callback.done(bitmap);
+                }
+                @Override public void onFailure(int errorCode) { callback.done(null); }
+            });
+        } catch (RuntimeException e) { callback.done(null); }
+    }
+
+    private double changedPixels(Bitmap before, Bitmap after, int centerX, int centerY) {
+        if (before.getWidth() != after.getWidth() || before.getHeight() != after.getHeight()) return 1.0;
+        int width = before.getWidth(), height = before.getHeight();
+        int regionWidth = Math.max(160, width / 5), regionHeight = Math.max(120, height / 5);
+        int left = Math.max(0, Math.min(width - 1, centerX - regionWidth / 2));
+        int top = Math.max(0, Math.min(height - 1, centerY - regionHeight / 2));
+        int right = Math.min(width, left + regionWidth), bottom = Math.min(height, top + regionHeight);
+        int changed = 0, sampled = 0;
+        for (int y = top; y < bottom; y += 4) {
+            for (int x = left; x < right; x += 4) {
+                int a = before.getPixel(x, y), b = after.getPixel(x, y);
+                int delta = Math.abs(Color.red(a) - Color.red(b)) + Math.abs(Color.green(a) - Color.green(b)) + Math.abs(Color.blue(a) - Color.blue(b));
+                if (delta >= 72) changed++;
+                sampled++;
+            }
+        }
+        return sampled == 0 ? 0 : (double) changed / sampled;
+    }
+
+    private void sendGesture(GestureDescription gesture, Runnable onCompleted, int token) {
+        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { if (playing && token == runToken) onCompleted.run(); }
+            @Override public void onCancelled(GestureDescription g) { if (token == runToken) { stop(); toast("동작이 취소되어 재생을 멈췄습니다."); } }
+        }, handler);
+        if (!accepted) { stop(); toast("터치를 실행할 수 없습니다."); }
     }
 
     private GestureDescription toGesture(Stroke s) {
