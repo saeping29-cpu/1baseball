@@ -53,12 +53,16 @@ final class AutoPilot {
     private int comboCount;
     private boolean comboAwaitingResult;
     private boolean protectionDeselected;
+    private boolean protectionTicketChosen;
     private boolean comboStarted;
     private boolean attendanceSkipped;
     private int attendanceCloseAttempts;
     private boolean premiumScoutEntered;
     private boolean premiumScoutBottomReached;
     private boolean matchedNamedTarget;
+    private int lineupSwapStep;
+    private static final String LINEUP_IMPACT = "오명진";
+    private static final String LINEUP_PITCHER = "김택연";
     private static final String[][] TARGETS = {
         {"김도영", "빅게임헌터"}, {"추신수", "빅게임헌터"}, {"봉중근", "가을사나이"},
         {"구창모", "빅게임헌터"}, {"쿠에바스", "빅게임헌터"}, {"황재균", "빅게임헌터"},
@@ -108,6 +112,7 @@ final class AutoPilot {
             Rect resultX=closeMark(lines,w,h);
             if(comboAwaitingResult) {
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
+                protectionTicketChosen=false;
                 comboExpected=0; comboPositions.clear();
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
@@ -146,6 +151,7 @@ final class AutoPilot {
             reserveCardChosen=false;
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
+            protectionTicketChosen=false;
             attendanceSkipped=false; attendanceCloseAttempts=0;
             premiumScoutEntered=false; premiumScoutBottomReached=false;
             teamTapped=true;
@@ -162,10 +168,10 @@ final class AutoPilot {
         }
         if (s.contains("주력 타자") && (s.contains("한 명") || s.contains("선택"))) {
             if (!batterCardChosen) {
-                Rect candidate=firstPlayerCard(lines,w,h);
+                Rect candidate=playerNamed(lines,w,h,LINEUP_IMPACT);
+                if(candidate==null) return wait(LINEUP_IMPACT+" 주력 타자 카드 찾는 중");
                 batterCardChosen=true;
-                return candidate==null ? point("주력 타자 선택",w,h,.42f,.58f)
-                    : new Decision("주력 타자 선택",candidate,false,false,false);
+                return new Decision("주력 타자 오명진 선택",candidate,false,false,false);
             }
             return wait("주력 타자 카드 화면 전환 대기");
         }
@@ -173,10 +179,10 @@ final class AutoPilot {
             // The batter's detail page has already been accepted before the pitcher prompt.
             playerDetailSelected=false;
             if (!pitcherCardChosen) {
-                Rect candidate=firstPlayerCard(lines,w,h);
+                Rect candidate=playerNamed(lines,w,h,LINEUP_PITCHER);
+                if(candidate==null) return wait(LINEUP_PITCHER+" 주력 투수 카드 찾는 중");
                 pitcherCardChosen=true;
-                return candidate==null ? point("주력 투수 선택",w,h,.42f,.58f)
-                    : new Decision("주력 투수 선택",candidate,false,false,false);
+                return new Decision("주력 투수 김택연 선택",candidate,false,false,false);
             }
             return wait("주력 투수 카드 화면 전환 대기");
         }
@@ -227,14 +233,16 @@ final class AutoPilot {
         }
         if (s.contains("변경 사항을 저장")) {
             swapDone=true;
+            lineupSwapStep=0;
             return tap(lines,"확인","라인업 저장",w,h);
         }
         if ((s.contains("선수 교체") || s.contains("교체할 선수")) && s.contains("보관 선수")) {
             if (!reserveCardChosen) {
-                Rect reserve=lowestReserve(lines,w,h);
-                if(reserve==null) return stop("교체할 보관 선수를 특정하지 못함");
+                String wanted = lineupSwapStep == 1 ? LINEUP_IMPACT : LINEUP_PITCHER;
+                Rect reserve=playerNamed(lines,w,h,wanted);
+                if(reserve==null) return wait(wanted+" 교체 카드를 찾지 못해 재확인");
                 reserveCardChosen=true;
-                return new Decision("보관 선수 선택",reserve,false,false,false);
+                return new Decision(wanted+" 보관 선수 선택",reserve,false,false,false);
             }
             return tapAt(lines,"교체","선택한 선수로 교체",w,h,.50f,.93f);
         }
@@ -242,25 +250,40 @@ final class AutoPilot {
             return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
         }
         if (s.contains("보호 아이템 선택") || (s.contains("보호권") && s.contains("확인"))) {
-            if(comboCount==0) return tapAt(lines,"확인","첫 임팩트 조합 보호권 적용",w,h,.50f,.78f);
-            if(!protectionDeselected) {
-                protectionDeselected=true;
-                return point("반복 조합 보호권 해제",w,h,.50f,.36f);
+            if(!protectionTicketChosen) {
+                Rect ticket=playerNamed(lines,w,h,"보호권");
+                if(ticket==null) return wait("보호권 항목 확인 후 선택");
+                protectionTicketChosen=true;
+                return new Decision("보호권 선택",ticket,false,false,false);
             }
-            protectionDeselected=false;
             comboAwaitingResult=true;
-            return tapAt(lines,"확인","보호권 없이 조합 진행",w,h,.50f,.78f);
+            return tapAt(lines,"확인","임팩트 카드 + 일반 카드 2장 · 보호권 적용 조합",w,h,.50f,.78f);
         }
         if (s.contains("구매") && s.contains("확인"))
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
         if (s.contains("라인업") || (s.contains("타자") && s.contains("투수"))) {
+            if(lineupSwapStep==2 && s.contains("투수")) {
+                lineupSwapStep=3;
+                return tap(lines,"투수","투수 라인업으로 전환",w,h);
+            }
+            if(lineupSwapStep==5 && s.contains("교체")) {
+                lineupSwapStep=6;
+                return tapAt(lines,"교체","타자·투수 선택 후 교체 진행",w,h,.86f,.925f);
+            }
             Rect lineupX=closeMark(lines,w,h);
-            if(lineupX!=null) return new Decision("라인업 X 닫기",lineupX,false,false,false);
+            if(lineupX!=null) {
+                if(lineupSwapStep==1) lineupSwapStep=2;
+                else if(lineupSwapStep==4) lineupSwapStep=5;
+                return new Decision(lineupSwapStep==5?"투수 라인업 X 닫기":"타자 라인업 X 닫기",lineupX,false,false,false);
+            }
         }
         if (s.contains("자동 교체") && s.contains("타순 변경")) {
-            Rect impact = greenCard(image);
-            return impact == null ? stop("라인업 임팩트 카드를 특정하지 못함") :
-                new Decision("임팩트 카드 선택",impact,false,false,false);
+            String wanted = lineupSwapStep >= 3 ? LINEUP_PITCHER : LINEUP_IMPACT;
+            Rect named=playerNamed(lines,w,h,wanted);
+            if(named==null) return wait(wanted+" 라인업 카드 이름 재확인");
+            if(lineupSwapStep==0) lineupSwapStep=1;
+            else if(lineupSwapStep==3) lineupSwapStep=4;
+            return new Decision(wanted+" 라인업 카드 선택",named,false,false,false);
         }
         if (s.contains("조합 확률") && s.contains("조합하기")) {
             if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
@@ -276,7 +299,7 @@ final class AutoPilot {
             if(card==null) return stop("일반 카드 2장과 임팩트 카드 1장을 판별하지 못함");
             comboExpected=selected+1;
             comboPositions.add(cardPosition(card,w,h));
-            return new Decision((comboPositions.size()<=2?"일반 카드 ":"임팩트 카드 ")+comboExpected+"/3",card,false,false,false);
+            return new Decision((comboPositions.size()==1?"임팩트 카드 ":"일반 카드 ")+comboExpected+"/3",card,false,false,false);
         }
         if (hasResultCard(lines,w,h)) {
             String cardText=cardRegionText(lines,w,h);
@@ -289,6 +312,7 @@ final class AutoPilot {
             Rect resultX=closeMark(lines,w,h);
             if(comboAwaitingResult) {
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
+                protectionTicketChosen=false;
                 comboExpected=0; comboPositions.clear();
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
@@ -344,6 +368,7 @@ final class AutoPilot {
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
         if (s.contains("퀵 메뉴")) {
             if(stage==10) return tap(lines,"설정","게임 설정 열기",w,h);
+            if(scoutDone && !swapDone) return tap(lines,"라인업","라인업 교체 메뉴 열기",w,h);
             if(scoutDone && !comboStarted) return tap(lines,"조합","임팩트 조합 메뉴 열기",w,h);
             return tap(lines,"홈 메뉴","홈으로 이동",w,h);
         }
@@ -358,7 +383,8 @@ final class AutoPilot {
         }
         if (s.contains("라인업") && s.contains("스카우트")) {
             if(stage==10) return point("초기화 메뉴 열기",w,h,.025f,.08f);
-            if(scoutDone && !comboStarted) return point("퀵 메뉴 열기",w,h,.025f,.08f);
+            if(scoutDone && !swapDone) return point("퀵 메뉴 열기 · 라인업 교체",w,h,.025f,.08f);
+            if(scoutDone && !comboStarted) return point("퀵 메뉴 열기 · 임팩트 조합",w,h,.025f,.08f);
             if(!scoutDone) return tap(lines,"스카우트","스카우트 열기",w,h);
             if(!swapDone) return tap(lines,"라인업","라인업 열기",w,h);
             return tap(lines,"선수 관리","조합 메뉴 열기",w,h);
@@ -459,7 +485,8 @@ final class AutoPilot {
             String t=line.getText().replace(" ","");
             if(t.contains("출석") || t.contains("보상") || t.contains("보호권") || t.contains("보호아이템")
                 || t.contains("이벤트") || t.contains("공지") || t.contains("퀵메뉴") || t.contains("공유하기")
-                || t.contains("라인업")) closeContext=true;
+                || t.contains("라인업") || t.contains("선수정보")
+                || t.contains(LINEUP_IMPACT) || t.contains(LINEUP_PITCHER)) closeContext=true;
             if(t.contains("타자")) batterTab=true;
             if(t.contains("투수")) pitcherTab=true;
         }
@@ -523,9 +550,22 @@ final class AutoPilot {
             if(isImpact && ovr<impactOvr) {impactOvr=ovr;impact=b;}
             if(!isImpact && ovr<normalOvr) {normalOvr=ovr;normal=b;}
         }
-        // The first two materials must be ordinary cards; the third is the Impact card.
-        if(selectedIndex<2) return normal;
-        return impact;
+        // Choose the Impact card first, then two ordinary cards.
+        if(selectedIndex==0) return impact;
+        return normal;
+    }
+    private Rect playerNamed(List<Text.Line> lines,int w,int h,String wanted) {
+        Rect best=null; int bestScore=Integer.MAX_VALUE;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.10 || b.centerY()>h*.88
+                || b.centerX()<w*.08 || b.centerX()>w*.92) continue;
+            String text=line.getText().replace(" ","").replace("　","");
+            if(!text.contains(wanted)) continue;
+            int score=Math.abs(b.centerY()-(int)(h*.50));
+            if(score<bestScore) {best=b;bestScore=score;}
+        }
+        return best;
     }
     private int cardPosition(Rect b,int w,int h) {
         int col=Math.max(0,b.centerX()/Math.max(1,(int)(w*.045)));

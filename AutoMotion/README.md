@@ -86,3 +86,7 @@ The screen pilot now skips the attendance claim, enters the premium scout, scrol
 ## Target Impact cards
 
 The stop list includes the configured player and trait pairs, now including Hurado with Fall Specialist. A card is accepted only when both the player name and trait are read; OVR must be at least 76, except Oh Seung-hwan with Summer Specialist, which qualifies at OVR 75. OCR uncertainty keeps the pilot from treating a card as a confirmed target.
+
+## Named lineup, capture retry, and combination order
+
+The screen pilot keeps screenshot capture enabled and retries temporary capture failures with a bounded delay instead of stopping immediately. The starting lineup selection requires OCR to recognize Oh Myeong-jin for the batter and Kim Taek-yeon for the pitcher. Combination materials are selected Impact first, then two ordinary cards, and the protection ticket confirmation is retained. OCR or layout detection still needs checking on the tablet before relying on unattended actions.
