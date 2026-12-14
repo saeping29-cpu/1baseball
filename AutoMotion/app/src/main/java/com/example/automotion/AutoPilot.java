@@ -55,6 +55,7 @@ final class AutoPilot {
     private boolean protectionDeselected;
     private boolean comboStarted;
     private boolean attendanceClaimed;
+    private int attendanceCloseAttempts;
     private boolean matchedNamedTarget;
     private static final String[][] TARGETS = {
         {"김도영", "빅게임헌터"}, {"추신수", "빅게임헌터"}, {"봉중근", "가을사나이"},
@@ -143,7 +144,7 @@ final class AutoPilot {
             reserveCardChosen=false;
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
-            attendanceClaimed=false;
+            attendanceClaimed=false; attendanceCloseAttempts=0;
             teamTapped=true;
             Decision select=tap(lines,"선택","구단 선택 확인",w,h);
             return select.stop ? point("구단 선택 확인",w,h,.62f,.875f) : select;
@@ -192,9 +193,13 @@ final class AutoPilot {
             introductionSkipped=true;
             return tap(lines,"스킵","튜토리얼 건너뛰기",w,h);
         }
-        if (s.contains("출석체크") && !s.contains("출석 보상") && !attendanceClaimed) {
-            attendanceClaimed=true;
-            return point("첫째 날 출석 티켓 받기",w,h,.30f,.33f);
+        if (s.replace(" ","").contains("출석체크") && !s.contains("출석 보상")) {
+            if(!attendanceClaimed) {
+                attendanceClaimed=true;
+                return point("첫째 날 출석 티켓 받기",w,h,.30f,.33f);
+            }
+            attendanceCloseAttempts++;
+            return point("출석창 닫고 스카우트로 이동",w,h,.50f,.96f);
         }
         if (s.contains("출석") && (s.contains("받기") || s.contains("보상") || s.contains("티켓"))) {
             if (s.contains("받기")) return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"출석·티켓 보상 받기",w,h);
@@ -318,7 +323,8 @@ final class AutoPilot {
         }
         if (scoutDone && !comboStarted && s.contains("스카우트"))
             return point("퀵 메뉴 열기",w,h,.025f,.08f);
-        if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")))
+        if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
+            || (attendanceClaimed && !s.contains("선수 스카우트") && !s.contains("고급 스카우트"))))
             return tap(lines,"스카우트","스카우트 메뉴 열기",w,h);
         if (comboStarted && (s.contains("조합") || s.contains("보관 선수"))) {
             return tapAt(lines,"조합","임팩트 조합 화면 복귀",w,h,.80f,.95f);
