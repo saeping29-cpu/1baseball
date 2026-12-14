@@ -1,0 +1,533 @@
+package com.example.automotion;
+
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Screen driven reroll controller. Each action is selected from a newly captured frame. */
+final class AutoPilot {
+    interface Callback { void onDecision(Decision decision); }
+    static final class Decision {
+        final String message;
+        final Rect tap;
+        final boolean wait, stop, resetText, swipe;
+        Decision(String message, Rect tap, boolean wait, boolean stop, boolean resetText) {
+            this(message,tap,wait,stop,resetText,false);
+        }
+        Decision(String message, Rect tap, boolean wait, boolean stop, boolean resetText, boolean swipe) {
+            this.message=message; this.tap=tap; this.wait=wait; this.stop=stop;
+            this.resetText=resetText; this.swipe=swipe;
+        }
+    }
+    private static final Pattern OVR = Pattern.compile("(?<!\\d)([5-9]\\d)(?!\\d)");
+    private int stage = 0;
+    private int sameScreen = 0;
+    private String previous = "";
+    private int lastResult = -1;
+    private int repeatResult = 0;
+    private int unknownFrames = 0;
+    private final HashSet<Integer> comboPositions = new HashSet<>();
+    private int comboExpected = 0;
+    private boolean scoutDone, swapDone;
+    private boolean teamTapped;
+    private boolean introductionSkipped;
+    private boolean clubConfirmed;
+    private boolean starterCardChosen;
+    private boolean impactCardChosen;
+    private boolean batterCardChosen;
+    private boolean pitcherCardChosen;
+    private boolean playerDetailSelected;
+    private boolean reserveCardChosen;
+    private boolean scoutTenDone;
+    private int scoutFreeDone;
+    private int scoutScrollCount;
+    private int comboCount;
+    private boolean comboAwaitingResult;
+    private boolean protectionDeselected;
+    private boolean comboStarted;
+    private boolean attendanceClaimed;
+    private boolean matchedNamedTarget;
+    private static final String[][] TARGETS = {
+        {"김도영", "빅게임헌터"}, {"추신수", "빅게임헌터"}, {"봉중근", "가을사나이"},
+        {"구창모", "빅게임헌터"}, {"쿠에바스", "빅게임헌터"}, {"황재균", "빅게임헌터"},
+        {"윤석민", "가을사나이"}, {"최동원", "가을사나이"}, {"조성환", "빅게임헌터"},
+        {"박찬호", "여름사나이"}, {"오승환", "여름사나이"}, {"이승엽", "빅게임헌터"},
+        {"곽빈", "빅게임헌터"}, {"후라도", "가을사나이"}
+    };
+
+    void inspect(Bitmap image, Callback callback) {
+        com.google.mlkit.vision.text.TextRecognizer reader =
+            TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
+        reader.process(InputImage.fromBitmap(image, 0)).addOnSuccessListener(result -> {
+            try { callback.onDecision(decide(image, result)); }
+            finally { reader.close(); }
+        }).addOnFailureListener(e -> {
+            reader.close(); callback.onDecision(stop("화면 글자 인식 실패"));
+        });
+    }
+    private Decision decide(Bitmap image, Text result) {
+        List<Text.Line> lines = new ArrayList<>();
+        StringBuilder body = new StringBuilder();
+        int w=image.getWidth(), h=image.getHeight();
+        for (Text.TextBlock block : result.getTextBlocks()) for (Text.Line line : block.getLines()) {
+            Rect box=line.getBoundingBox();
+            // Accessibility overlay is captured too. Never interpret our own status as game text.
+            if (box != null && w > h && box.centerX() > w * .78 && box.centerY() < h * .18) continue;
+            String own=line.getText();
+            if (own.contains("네트워크/로딩 대기") || own.contains("자동 진행 중지")
+                || own.contains("화면 판단 시작")) continue;
+            lines.add(line); body.append(line.getText()).append(' ');
+        }
+        String s = body.toString().toLowerCase(Locale.ROOT);
+        if (s.contains("networking") || s.contains("loading") || s.contains("로딩") || s.contains("네트워크"))
+            return wait("네트워크/로딩 대기");
+        String label = s.replaceAll("[0-9\\s]", "");
+        if (label.equals(previous)) sameScreen++; else { previous=label; sameScreen=0; unknownFrames=0; }
+        if (sameScreen > 25) { sameScreen=0; return wait("같은 화면 재확인 중"); }
+        // The result card is the large card in the upper middle of the reveal screen.
+        if (s.contains("공유하기") && s.contains("확인")) {
+            String resultText=cardRegionText(lines,w,h);
+            matchedNamedTarget=matchesTarget(resultText);
+            int ovr = resultOvr(lines, w, h);
+            if (ovr < 0) return stop("결과 카드 OVR 판독 불확실");
+            if (ovr == lastResult) repeatResult++; else { lastResult=ovr; repeatResult=1; }
+            if (repeatResult < 2) return wait("결과 카드 OVR 재확인 " + ovr);
+            if (isGoodTarget(resultText,ovr)) return stop("목표 임팩트 확인 OVR " + ovr + " · 리세마라 중지 · 계정 보존");
+            Rect resultX=closeMark(lines,w,h);
+            if(comboAwaitingResult) {
+                comboCount++; comboAwaitingResult=false; comboStarted=false;
+                comboExpected=0; comboPositions.clear();
+                if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
+                return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
+            }
+            if(resultX!=null) return new Decision("결과 화면 닫기 X",resultX,false,false,false);
+            if (!comboAwaitingResult && (scoutTenDone || scoutFreeDone>0))
+                return tapAt(lines,"확인","스카우트 결과 닫기",w,h,.61f,.74f);
+            stage=10; teamTapped=false;
+            return tap(lines, "확인", "OVR " + ovr + " · 결과 확인", w,h);
+        }
+        // Destructive reset is allowed only after a low OVR result was observed twice.
+        if (s.contains("com2us probaseball") && s.contains("초기화")) {
+            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
+            if (s.contains("키를 입력")) return new Decision("초기화 문구 입력",null,false,false,true);
+            return tap(lines,"확인","초기화 최종 확인",w,h);
+        }
+        if (s.contains("정말 초기화") || (s.contains("초기화 진행") && s.contains("구매"))) {
+            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
+            return tap(lines,"확인","초기화 경고 확인",w,h);
+        }
+        if (s.contains("google") && s.contains("hive") && s.contains("apple")) {
+            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
+            return tap(lines,"계정 초기화","게임 설정 · 계정 초기화",w,h);
+        }
+        if (s.contains("게임 설정")) {
+            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
+            return tap(lines,"계정","게임 설정 · 계정",w,h);
+        }
+        if (s.contains("team select") || s.contains("구단주가 될 팀을 고르세요")
+            || (s.contains("두산 베어스") && s.contains("선수 라인업"))) {
+            if(teamTapped) return wait("구단 선택 화면 전환 대기");
+            stage=0;
+            scoutDone=false; swapDone=false; comboPositions.clear(); comboExpected=0;
+            clubConfirmed=false; starterCardChosen=false; impactCardChosen=false;
+            batterCardChosen=false; pitcherCardChosen=false; playerDetailSelected=false;
+            reserveCardChosen=false;
+            scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
+            comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
+            attendanceClaimed=false;
+            teamTapped=true;
+            Decision select=tap(lines,"선택","구단 선택 확인",w,h);
+            return select.stop ? point("구단 선택 확인",w,h,.62f,.875f) : select;
+        }
+        if ((s.contains("선수 라인업") && (s.contains("선택 구단") || s.contains("두산")))
+            || s.contains("구단주가 될 팀을 고르세요")) {
+            if (!clubConfirmed) {
+                clubConfirmed=true;
+                return tap(lines,"선택","구단 선택 완료",w,h);
+            }
+            return wait("구단 선택 후 화면 전환 대기");
+        }
+        if (s.contains("주력 타자") && (s.contains("한 명") || s.contains("선택"))) {
+            if (!batterCardChosen) {
+                Rect candidate=firstPlayerCard(lines,w,h);
+                batterCardChosen=true;
+                return candidate==null ? point("주력 타자 선택",w,h,.42f,.58f)
+                    : new Decision("주력 타자 선택",candidate,false,false,false);
+            }
+            return wait("주력 타자 카드 화면 전환 대기");
+        }
+        if (s.contains("주력 투수") && (s.contains("한 명") || s.contains("선택"))) {
+            // The batter's detail page has already been accepted before the pitcher prompt.
+            playerDetailSelected=false;
+            if (!pitcherCardChosen) {
+                Rect candidate=firstPlayerCard(lines,w,h);
+                pitcherCardChosen=true;
+                return candidate==null ? point("주력 투수 선택",w,h,.42f,.58f)
+                    : new Decision("주력 투수 선택",candidate,false,false,false);
+            }
+            return wait("주력 투수 카드 화면 전환 대기");
+        }
+        if (s.contains("감독을 시작하시겠습니까") ||
+            (s.contains("선택 구단") && s.contains("주력 타자") && s.contains("주력 투수"))) {
+            clubConfirmed=true;
+            return tapAt(lines,"확인","구단·주력 선수 확인",w,h,.61f,.74f);
+        }
+        if (s.contains("선수정보") || (s.contains("파워") && s.contains("정확") && s.contains("선택"))) {
+            if (!playerDetailSelected) {
+                playerDetailSelected=true;
+                return tapAt(lines,"선택","선수 카드 선택",w,h,.62f,.96f);
+            }
+            return wait("선수 선택 후 다음 단계 대기");
+        }
+        if (s.contains("스킵") && stage < 10) {
+            introductionSkipped=true;
+            return tap(lines,"스킵","튜토리얼 건너뛰기",w,h);
+        }
+        if (s.contains("출석체크") && !s.contains("출석 보상") && !attendanceClaimed) {
+            attendanceClaimed=true;
+            return point("첫째 날 출석 티켓 받기",w,h,.30f,.33f);
+        }
+        if (s.contains("출석") && (s.contains("받기") || s.contains("보상") || s.contains("티켓"))) {
+            if (s.contains("받기")) return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"출석·티켓 보상 받기",w,h);
+            return tapFirst(lines,new String[]{"확인","받기","닫기"},"출석 보상 확인",w,h);
+        }
+        if (s.contains("티켓") && (s.contains("보상") || s.contains("받기") || s.contains("획득")))
+            return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"티켓 보상 받기",w,h);
+        if (s.contains("티켓 사용") || (s.contains("티켓") && s.contains("선수 뽑기")))
+            return tapFirst(lines,new String[]{"티켓 사용","사용","영입","뽑기","스카우트"},"티켓 선수 뽑기",w,h);
+        if (s.contains("선수 선택") && (s.contains("임팩트") || s.contains("보관함"))) {
+            if (!impactCardChosen) {
+                Rect candidate=firstPlayerCard(lines,w,h);
+                impactCardChosen=true;
+                return candidate==null ? point("임팩트 카드 선택",w,h,.50f,.55f)
+                    : new Decision("임팩트 카드 선택",candidate,false,false,false);
+            }
+            return tap(lines,"선택","임팩트 카드 선택 확인",w,h);
+        }
+        if (s.contains("상세 정보") && s.contains("선수 관리") && s.contains("교체")) {
+            return tapAt(lines,"교체","임팩트 카드 교체 메뉴",w,h,.86f,.925f);
+        }
+        if (s.contains("변경 사항을 저장")) {
+            swapDone=true;
+            return tap(lines,"확인","라인업 저장",w,h);
+        }
+        if ((s.contains("선수 교체") || s.contains("교체할 선수")) && s.contains("보관 선수")) {
+            if (!reserveCardChosen) {
+                Rect reserve=lowestReserve(lines,w,h);
+                if(reserve==null) return stop("교체할 보관 선수를 특정하지 못함");
+                reserveCardChosen=true;
+                return new Decision("보관 선수 선택",reserve,false,false,false);
+            }
+            return tapAt(lines,"교체","선택한 선수로 교체",w,h,.50f,.93f);
+        }
+        if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
+            return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
+        }
+        if (s.contains("보호 아이템 선택") || (s.contains("보호권") && s.contains("확인"))) {
+            if(comboCount==0) return tapAt(lines,"확인","첫 임팩트 조합 보호권 적용",w,h,.50f,.78f);
+            if(!protectionDeselected) {
+                protectionDeselected=true;
+                return point("반복 조합 보호권 해제",w,h,.50f,.36f);
+            }
+            protectionDeselected=false;
+            comboAwaitingResult=true;
+            return tapAt(lines,"확인","보호권 없이 조합 진행",w,h,.50f,.78f);
+        }
+        if (s.contains("구매") && s.contains("확인"))
+            return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
+        if (s.contains("자동 교체") && s.contains("타순 변경")) {
+            Rect impact = greenCard(image);
+            return impact == null ? stop("라인업 임팩트 카드를 특정하지 못함") :
+                new Decision("임팩트 카드 선택",impact,false,false,false);
+        }
+        if (s.contains("조합 확률") && s.contains("조합하기")) {
+            if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
+            comboStarted=true;
+            int selected=selectedComboCards(lines,w,h);
+            if(selected<comboExpected) return wait("조합 선택 반영 대기");
+            if(selected>=3) {
+                comboExpected=0;comboPositions.clear();
+                comboAwaitingResult=true;
+                return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
+            }
+            Rect card=nextComboCard(image,lines,w,h,comboPositions.size());
+            if(card==null) return stop("일반 카드 2장과 임팩트 카드 1장을 판별하지 못함");
+            comboExpected=selected+1;
+            comboPositions.add(cardPosition(card,w,h));
+            return new Decision((comboPositions.size()<=2?"일반 카드 ":"임팩트 카드 ")+comboExpected+"/3",card,false,false,false);
+        }
+        if (hasResultCard(lines,w,h)) {
+            String cardText=cardRegionText(lines,w,h);
+            matchedNamedTarget=matchesTarget(cardText);
+            int ovr=resultOvr(lines,w,h);
+            if(ovr<0) return wait("결과 선수 OVR 판독 재시도");
+            if(isGoodTarget(cardText,ovr)) {
+                return stop("좋은 임팩트 확인 · 리세마라 중지");
+            }
+            Rect resultX=closeMark(lines,w,h);
+            if(comboAwaitingResult) {
+                comboCount++; comboAwaitingResult=false; comboStarted=false;
+                comboExpected=0; comboPositions.clear();
+                if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
+                return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
+            }
+            if(resultX!=null) return new Decision("결과 화면 닫기 X",resultX,false,false,false);
+            if(!scoutDone && (scoutTenDone || scoutFreeDone>0))
+                return tapAt(lines,"확인","스카우트 결과 확인",w,h,.61f,.74f);
+            if(comboStarted || comboCount>0)
+                return tapAt(lines,"확인","조합 결과 확인 후 다음 임팩트",w,h,.61f,.74f);
+            if(ovr<76 || !matchedNamedTarget) {
+                stage=10;
+                return tap(lines,"확인","조건 미달 결과 확인 · 리세 재시작",w,h);
+            }
+        }
+        Rect close=closeMark(lines,w,h);
+        if(close!=null) return new Decision("닫기 X",close,false,false,false);
+        if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
+        if (s.contains("고급 스카우트") || s.contains("선수 스카우트")) {
+            if(!s.contains("고급 스카우트")) {
+                if(scoutScrollCount>=8) return stop("고급 스카우트 항목을 찾지 못함");
+                scoutScrollCount++;
+                return swipeUp(w,h,"고급 스카우트 찾는 중 "+scoutScrollCount);
+            }
+            if(!scoutTenDone) {
+                scoutTenDone=true;
+                return tapAt(lines,"10회","고급 스카우트 10회",w,h,.50f,.68f);
+            }
+            if(scoutFreeDone<2) {
+                scoutFreeDone++;
+                return tapAt(lines,"무료","고급 스카우트 무료 "+scoutFreeDone+"/2",w,h,.34f,.68f);
+            }
+            scoutDone=true;
+            if(!comboStarted) return tapAt(lines,"뒤로가기","스카우트 종료 후 임팩트 조합",w,h,.50f,.985f);
+        }
+        if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
+        if (s.contains("퀵 메뉴")) {
+            if(stage==10) return tap(lines,"설정","게임 설정 열기",w,h);
+            if(scoutDone && !comboStarted) return tap(lines,"조합","임팩트 조합 메뉴 열기",w,h);
+            return tap(lines,"홈 메뉴","홈으로 이동",w,h);
+        }
+        if (scoutDone && !comboStarted && s.contains("스카우트"))
+            return point("퀵 메뉴 열기",w,h,.025f,.08f);
+        if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")))
+            return tap(lines,"스카우트","스카우트 메뉴 열기",w,h);
+        if (comboStarted && (s.contains("조합") || s.contains("보관 선수"))) {
+            return tapAt(lines,"조합","임팩트 조합 화면 복귀",w,h,.80f,.95f);
+        }
+        if (s.contains("라인업") && s.contains("스카우트")) {
+            if(stage==10) return point("초기화 메뉴 열기",w,h,.025f,.08f);
+            if(scoutDone && !comboStarted) return point("퀵 메뉴 열기",w,h,.025f,.08f);
+            if(!scoutDone) return tap(lines,"스카우트","스카우트 열기",w,h);
+            if(!swapDone) return tap(lines,"라인업","라인업 열기",w,h);
+            return tap(lines,"선수 관리","조합 메뉴 열기",w,h);
+        }
+        unknownFrames++;
+        if (unknownFrames < 40) return wait("화면 전환/로딩 재확인 " + unknownFrames);
+        unknownFrames=0;
+        return wait("화면이 확인되지 않아 재탐색 중");
+    }
+    private boolean hasResultCard(List<Text.Line> lines,int w,int h) {
+        int count=0;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerX()>w*.30 && b.centerX()<w*.72 && b.centerY()>h*.05 && b.centerY()<h*.62
+                && OVR.matcher(line.getText()).find()) count++;
+        }
+        return count>=1;
+    }
+    private String cardRegionText(List<Text.Line> lines,int w,int h) {
+        StringBuilder out=new StringBuilder();
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerX()>w*.28 && b.centerX()<w*.74 && b.centerY()>h*.04 && b.centerY()<h*.70)
+                out.append(line.getText()).append(' ');
+        }
+        return out.toString().replace(" ","").toLowerCase(Locale.ROOT);
+    }
+    private boolean matchesTarget(String text) {
+        for(String[] target:TARGETS)
+            if(text.contains(target[0].toLowerCase(Locale.ROOT)) && text.contains(target[1].toLowerCase(Locale.ROOT))) return true;
+        return false;
+    }
+    private boolean isGoodTarget(String text,int ovr) {
+        if(!matchesTarget(text)) return false;
+        return text.contains("오승환") && text.contains("여름사나이") ? ovr>=75 : ovr>=76;
+    }
+    private int resultOvr(List<Text.Line> lines,int w,int h) {
+        int best=-1; int size=0;
+        for (Text.Line line : lines) {
+            Rect b=line.getBoundingBox(); if (b==null) continue;
+            if (b.centerX()<w*.34 || b.centerX()>w*.65 || b.centerY()<h*.08 || b.centerY()>h*.42) continue;
+            Matcher m=OVR.matcher(line.getText());
+            if (m.find() && b.height()>size) { size=b.height(); best=Integer.parseInt(m.group(1)); }
+        }
+        return best;
+    }
+    private Decision tap(List<Text.Line> lines,String keyword,String message,int w,int h) {
+        for (int i=lines.size()-1;i>=0;i--) {
+            Text.Line line=lines.get(i); Rect b=line.getBoundingBox();
+            String normalized=line.getText().replace(" ","").replace("|", "l");
+            if (b!=null && normalized.contains(keyword))
+                return new Decision(message,b,false,false,false);
+        }
+        // Korean game buttons are often rendered as images and omitted by OCR. These
+        // fallbacks are only reached inside a screen-specific rule above.
+        if (keyword.equals("확인") || keyword.equals("선택") || keyword.equals("받기")
+            || keyword.equals("모두 받기") || keyword.equals("티켓 사용") || keyword.equals("사용")
+            || keyword.equals("영입") || keyword.equals("뽑기"))
+            return point(message+" · 버튼 위치 보정",w,h,.50f,.96f);
+        return stop(keyword+" 버튼을 찾지 못함");
+    }
+    private Decision tapAt(List<Text.Line> lines,String keyword,String message,int w,int h,float x,float y) {
+        for(int i=lines.size()-1;i>=0;i--) {
+            Text.Line line=lines.get(i); Rect b=line.getBoundingBox();
+            if(b!=null && line.getText().replace(" ","").contains(keyword))
+                return new Decision(message,b,false,false,false);
+        }
+        return point(message+" · 화면 위치 보정",w,h,x,y);
+    }
+    private Decision tapFirst(List<Text.Line> lines,String[] keywords,String message,int w,int h) {
+        for(int i=lines.size()-1;i>=0;i--) {
+            Text.Line line=lines.get(i); Rect b=line.getBoundingBox();
+            if(b==null) continue;
+            String normalized=line.getText().replace(" ","").replace("|", "l");
+            for(String key:keywords) if(normalized.contains(key))
+                return new Decision(message,b,false,false,false);
+        }
+        return point(message+" · 버튼 위치 보정",w,h,.50f,.885f);
+    }
+    private Rect firstPlayerCard(List<Text.Line> lines,int w,int h) {
+        Rect best=null; int bestY=-1;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.28 || b.centerY()>h*.78
+                || b.centerX()<w*.12 || b.centerX()>w*.88) continue;
+            // Prefer a player name or OVR line inside the card, not headings/buttons.
+            String text=line.getText();
+            if(OVR.matcher(text).find() || text.matches(".*[가-힣]{2,4}.*")) {
+                if(best==null || b.centerY()>bestY) { best=b; bestY=b.centerY(); }
+            }
+        }
+        return best;
+    }
+    private Rect closeMark(List<Text.Line> lines,int w,int h) {
+        boolean closeContext=false;
+        // Fast-dismiss only obvious dialogs and the daily check-in sheet.
+        for(Text.Line line:lines) {
+            String t=line.getText().replace(" ","");
+            if(t.contains("출석") || t.contains("보상") || t.contains("보호권") || t.contains("보호아이템")
+                || t.contains("이벤트") || t.contains("공지") || t.contains("퀵메뉴") || t.contains("공유하기")) closeContext=true;
+        }
+        if(!closeContext) return null;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox(); if(b==null) continue;
+            String t=line.getText().trim().toLowerCase(Locale.ROOT);
+            if((t.equals("x") || t.equals("×") || t.equals("✕") || t.equals("✖"))
+                && (b.centerX()>w*.58 || b.centerY()>h*.85)) return b;
+        }
+        return null;
+    }
+    private Decision swipeUp(int w,int h,String message) {
+        int x=w/2;
+        return new Decision(message,new Rect(x,(int)(h*.82),x,(int)(h*.27)),false,false,false,true);
+    }
+    private Rect singleReserve(List<Text.Line> lines,int w,int h) {
+        Rect found=null;
+        for (Text.Line line:lines) {
+            Rect b=line.getBoundingBox(); if(b==null || b.centerY()<h*.50 || b.centerY()>h*.85) continue;
+            if (!OVR.matcher(line.getText()).find()) continue;
+            if(found!=null) return null;
+            found=b;
+        }
+        return found;
+    }
+    private Rect lowestReserve(List<Text.Line> lines,int w,int h) {
+        Rect found=null; int lowest=100;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.52 || b.centerY()>h*.82
+                || b.centerX()<w*.10 || b.centerX()>w*.90) continue;
+            Matcher match=OVR.matcher(line.getText());
+            if(!match.find()) continue;
+            int ovr=Integer.parseInt(match.group(1));
+            if(ovr<lowest) {lowest=ovr;found=b;}
+        }
+        return found;
+    }
+    private int selectedComboCards(List<Text.Line> lines,int w,int h) {
+        int count=0;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerY()>h*.17 && b.centerY()<h*.38
+                && b.centerX()>w*.25 && b.centerX()<w*.75 && OVR.matcher(line.getText()).find()) count++;
+        }
+        return count;
+    }
+    private Rect nextComboCard(Bitmap image,List<Text.Line> lines,int w,int h,int selectedIndex) {
+        Rect normal=null,impact=null;int normalOvr=100,impactOvr=100;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.47 || b.centerY()>h*.83
+                || b.centerX()<w*.23 || b.centerX()>w*.77) continue;
+            Matcher match=OVR.matcher(line.getText());if(!match.find())continue;
+            int ovr=Integer.parseInt(match.group(1));
+            if(comboPositions.contains(cardPosition(b,w,h)))continue;
+            if(ovr>=76)continue;
+            boolean isImpact=isImpactCard(image,b,line.getText(),w,h);
+            if(isImpact && ovr<impactOvr) {impactOvr=ovr;impact=b;}
+            if(!isImpact && ovr<normalOvr) {normalOvr=ovr;normal=b;}
+        }
+        // The first two materials must be ordinary cards; the third is the Impact card.
+        if(selectedIndex<2) return normal;
+        return impact;
+    }
+    private int cardPosition(Rect b,int w,int h) {
+        int col=Math.max(0,b.centerX()/Math.max(1,(int)(w*.045)));
+        int row=Math.max(0,b.centerY()/Math.max(1,(int)(h*.14)));
+        return row*100+col;
+    }
+    private boolean isImpactCard(Bitmap image,Rect textBox,String text,int w,int h) {
+        String normalized=text.toLowerCase(Locale.ROOT);
+        if(normalized.contains("impact") || normalized.contains("임팩트")) return true;
+        int cx=textBox.centerX(), cy=textBox.centerY();
+        int left=Math.max(0,cx-(int)(w*.035)), right=Math.min(w,cx+(int)(w*.055));
+        int top=Math.max(0,cy-(int)(h*.14)), bottom=Math.min(h,cy+(int)(h*.025));
+        int green=0,total=0;
+        for(int y=top;y<bottom;y+=3) for(int x=left;x<right;x+=3) {
+            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            if(g>90 && g>r*1.22 && g>b*1.08) green++;
+            total++;
+        }
+        return total>0 && green/(float)total>.18f;
+    }
+    private Rect greenCard(Bitmap im) {
+        int w=im.getWidth(),h=im.getHeight(),count=0;long xsum=0,ysum=0;
+        int minX=w,maxX=0,minY=h,maxY=0;
+        for(int y=(int)(h*.08);y<h*.47;y+=4) for(int x=(int)(w*.23);x<w*.77;x+=4) {
+            int p=im.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            if(g>95 && g>r*1.3 && g>b*1.1) {
+                count++;xsum+=x;ysum+=y;minX=Math.min(minX,x);maxX=Math.max(maxX,x);
+                minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+            }
+        }
+        if(count<80 || maxX-minX>w*.15 || maxY-minY>h*.35) return null;
+        int x=(int)(xsum/count),y=(int)(ysum/count);
+        return new Rect(x,y,x+1,y+1);
+    }
+    private Decision point(String message,int w,int h,float x,float y) {
+        int centerX=(int)(w/2f+(x-.5f)*Math.min(w,h*.9f));
+        int centerY=(int)(y*h);
+        return new Decision(message,new Rect(centerX,centerY,centerX+1,centerY+1),false,false,false);
+    }
+    private Decision stop(String s) {return new Decision(s,null,false,true,false);}
+    private Decision wait(String s) {return new Decision(s,null,true,false,false);}
+}
