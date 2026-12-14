@@ -1,14 +1,19 @@
 plugins { id 'com.android.application' }
 
+dependencies {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
+}
+
 android {
     namespace 'com.example.automotion'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.example.automotion'
-        minSdk 26
+        applicationId 'com.example.automotion.cardreview'
+        minSdk 30
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 10
+        versionName '10.0-json-screen-scaling'
     }
 }
