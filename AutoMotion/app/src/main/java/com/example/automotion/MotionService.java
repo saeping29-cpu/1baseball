@@ -6,9 +6,9 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.HardwareBuffer;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.hardware.HardwareBuffer;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -151,7 +151,7 @@ public class MotionService extends AccessibilityService {
                                 dispatch(index + 1, round, times, token);
                             } else {
                                 toast("화면 변화가 없어 탭을 한 번 더 시도합니다.");
-                                sendGesture(gesture, () -> dispatch(index + 1, round, times, token));
+                                sendGesture(gesture, () -> dispatch(index + 1, round, times, token), token);
                             }
                         }), 500);
                     }, token);
