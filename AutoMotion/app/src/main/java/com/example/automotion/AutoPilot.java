@@ -54,7 +54,10 @@ final class AutoPilot {
     private boolean comboAwaitingResult;
     private boolean protectionDeselected;
     private boolean protectionTicketChosen;
+    private boolean protectionSlotOpened;
     private boolean comboStarted;
+    private boolean teamExclusionVerified;
+    private boolean teamExclusionTapPending;
     private boolean attendanceSkipped;
     private int attendanceCloseAttempts;
     private boolean premiumScoutEntered;
@@ -112,7 +115,8 @@ final class AutoPilot {
             Rect resultX=closeMark(lines,w,h);
             if(comboAwaitingResult) {
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
-                protectionTicketChosen=false;
+                protectionTicketChosen=false; protectionSlotOpened=false;
+                teamExclusionVerified=false; teamExclusionTapPending=false;
                 comboExpected=0; comboPositions.clear();
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
@@ -151,7 +155,9 @@ final class AutoPilot {
             reserveCardChosen=false;
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
+            teamExclusionVerified=false; teamExclusionTapPending=false;
             protectionTicketChosen=false;
+            protectionSlotOpened=false;
             lineupSwapStep=0;
             attendanceSkipped=false; attendanceCloseAttempts=0;
             premiumScoutEntered=false; premiumScoutBottomReached=false;
@@ -253,12 +259,11 @@ final class AutoPilot {
         if (s.contains("보호 아이템 선택") || (s.contains("보호권") && s.contains("확인"))) {
             if(!protectionTicketChosen) {
                 Rect ticket=playerNamed(lines,w,h,"보호권");
-                if(ticket==null) return wait("보호권 항목 확인 후 선택");
+                if(ticket==null) return wait("보호권 목록 확인 후 선택");
                 protectionTicketChosen=true;
                 return new Decision("보호권 선택",ticket,false,false,false);
             }
-            comboAwaitingResult=true;
-            return tapAt(lines,"확인","임팩트 카드 + 일반 카드 2장 · 보호권 적용 조합",w,h,.50f,.78f);
+            return tapAt(lines,"확인","보호권 선택 확인",w,h,.50f,.78f);
         }
         if (s.contains("구매") && s.contains("확인"))
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
@@ -288,9 +293,40 @@ final class AutoPilot {
         }
         if (s.contains("조합 확률") && s.contains("조합하기")) {
             if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
+            if(!teamExclusionVerified) {
+                Text.Line exclusion=null;
+                for(Text.Line line:lines) {
+                    String t=line.getText().replace(" ","").replace("\u3000","");
+                    if(t.contains("선호구단제외")) { exclusion=line; break; }
+                }
+                if(exclusion==null) return wait("조합 화면의 선호 구단 제외 스위치 확인 대기");
+                Rect toggle=teamExclusionSwitch(image,exclusion.getBoundingBox(),w,h);
+                if(toggle==null) return wait("선호 구단 제외 스위치 상태 판독 재시도");
+                int state=teamExclusionSwitchState(image,toggle);
+                if(state<0) return wait("선호 구단 제외 상태 불명확 · 재확인");
+                if(teamExclusionTapPending) {
+                    teamExclusionTapPending=false;
+                    if(state==0) {
+                        teamExclusionVerified=true;
+                    } else {
+                        return new Decision("선호 구단 제외 끄기 재시도",toggle,false,false,false);
+                    }
+                }
+                if(state==1) {
+                    teamExclusionTapPending=true;
+                    return new Decision("선호 구단 제외 끄기",toggle,false,false,false);
+                }
+                teamExclusionVerified=true;
+            }
             comboStarted=true;
             int selected=selectedComboCards(lines,w,h);
             if(selected<comboExpected) return wait("조합 선택 반영 대기");
+            if(selected>=3 && !protectionApplied(image,w,h) && !protectionSlotOpened) {
+                protectionSlotOpened=true;
+                return point("추가 효과 보호권 슬롯 열기",w,h,.605f,.465f);
+            }
+            if(selected>=3 && !protectionApplied(image,w,h))
+                return wait("보호권 적용 확인 대기");
             if(selected>=3) {
                 comboExpected=0;comboPositions.clear();
                 comboAwaitingResult=true;
@@ -313,7 +349,8 @@ final class AutoPilot {
             Rect resultX=closeMark(lines,w,h);
             if(comboAwaitingResult) {
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
-                protectionTicketChosen=false;
+                protectionTicketChosen=false; protectionSlotOpened=false;
+                teamExclusionVerified=false; teamExclusionTapPending=false;
                 comboExpected=0; comboPositions.clear();
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
@@ -555,9 +592,57 @@ final class AutoPilot {
             if(isImpact && ovr<impactOvr) {impactOvr=ovr;impact=b;}
             if(!isImpact && ovr<normalOvr) {normalOvr=ovr;normal=b;}
         }
-        // Choose the Impact card first, then two ordinary cards.
+        // The user requested Impact first, then two ordinary cards.
         if(selectedIndex==0) return impact;
         return normal;
+    }
+    /** Returns a high-confidence toggle rectangle next to the OCR label. */
+    private Rect teamExclusionSwitch(Bitmap image,Rect label,int w,int h) {
+        if(label==null) return null;
+        int left=Math.max(0,label.right+(int)(w*.004));
+        int right=Math.min(w,label.right+(int)(w*.075));
+        int cy=label.centerY();
+        int top=Math.max(0,cy-(int)(h*.035)), bottom=Math.min(h,cy+(int)(h*.035));
+        int minX=w,minY=h,maxX=-1,maxY=-1;
+        for(int y=top;y<bottom;y++) for(int x=left;x<right;x++) {
+            int p=image.getPixel(x,y), r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            // The UI switch is a small, low-saturation gray track with a bright thumb.
+            int hi=Math.max(r,Math.max(g,b)), lo=Math.min(r,Math.min(g,b));
+            if(hi-lo<30 && hi>95 && hi<235) {
+                minX=Math.min(minX,x); maxX=Math.max(maxX,x);
+                minY=Math.min(minY,y); maxY=Math.max(maxY,y);
+            }
+        }
+        if(maxX<minX || maxX-minX<Math.max(8,w*.012) || maxY-minY<Math.max(5,h*.012)) return null;
+        return new Rect(minX,minY,maxX+1,maxY+1);
+    }
+    /** -1 unknown, 0 off (thumb left), 1 on (thumb right). */
+    private int teamExclusionSwitchState(Bitmap image,Rect track) {
+        int midY=track.centerY(), split=track.centerX();
+        int leftBright=0,rightBright=0,leftSamples=0,rightSamples=0;
+        int inset=Math.max(1,track.height()/5);
+        for(int y=track.top+inset;y<track.bottom-inset;y++) for(int x=track.left;x<track.right;x++) {
+            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            if(Math.abs(r-g)<24 && Math.abs(g-b)<24 && r>175) {
+                if(x<split) leftBright++; else rightBright++;
+            }
+            if(x<split) leftSamples++; else rightSamples++;
+        }
+        int total=leftBright+rightBright;
+        if(total<Math.max(3,(track.width()*track.height())/100)) return -1;
+        if(leftBright>rightBright*1.35) return 0;
+        if(rightBright>leftBright*1.35) return 1;
+        return -1;
+    }
+    private boolean protectionApplied(Bitmap image,int w,int h) {
+        // The reference screen shows a lime shield in the right Additional Effect slot.
+        int green=0;
+        for(int y=(int)(h*.435);y<Math.min(h,(int)(h*.495));y+=2)
+            for(int x=(int)(w*.592);x<Math.min(w,(int)(w*.627));x+=2) {
+                int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                if(g>100 && g>r*1.25 && g>b*1.15) green++;
+            }
+        return green>=8;
     }
     private Rect playerNamed(List<Text.Line> lines,int w,int h,String wanted) {
         Rect best=null; int bestScore=Integer.MAX_VALUE;
