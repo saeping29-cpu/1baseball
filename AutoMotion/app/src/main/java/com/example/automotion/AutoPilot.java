@@ -67,6 +67,8 @@ final class AutoPilot {
     private int attendanceCloseAttempts;
     private boolean premiumScoutEntered;
     private boolean premiumScoutBottomReached;
+    private boolean scoutRevealCardChosen;
+    private int comboMissingImpactFrames;
     private boolean matchedNamedTarget;
     private int lineupSwapStep;
     private static final String LINEUP_IMPACT = "오명진";
@@ -101,6 +103,15 @@ final class AutoPilot {
         }
         String s = body.toString().toLowerCase(Locale.ROOT);
         String compactText=s.replaceAll("\\s+","");
+        if(compactText.contains("새로운출석시작"))
+            return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
+        if(compactText.contains("선택한카드를변경") && compactText.contains("선택하기"))
+            return gamePoint("스카우트 카드 선택하기",w,h,.50f,.936f);
+        if(compactText.contains("원하는카드를선택")) {
+            if(scoutRevealCardChosen) return wait("선택한 카드 화면 전환 대기");
+            scoutRevealCardChosen=true;
+            return gamePoint("스카우트 카드 한 장 선택",w,h,.303f,.465f);
+        }
         // These two dialogs have image buttons. OCR can see the dialog text while
         // missing the blue button, so use its measured position in the game viewport.
         if(compactText.contains("튜토리얼스킵") && compactText.contains("튜토리얼을스킵합니다"))
@@ -117,7 +128,7 @@ final class AutoPilot {
             String resultText=cardRegionText(lines,w,h);
             matchedNamedTarget=matchesTarget(resultText);
             int ovr = resultOvr(lines, w, h);
-            if (ovr < 0) return stop("결과 카드 OVR 판독 불확실");
+            if (ovr < 0) return wait("앞면 카드 OVR 표시 대기");
             if (ovr == lastResult) repeatResult++; else { lastResult=ovr; repeatResult=1; }
             if (repeatResult < 2) return wait("결과 카드 OVR 재확인 " + ovr);
             if (isGoodTarget(resultText,ovr)) return stop("목표 임팩트 확인 OVR " + ovr + " · 리세마라 중지 · 계정 보존");
@@ -130,6 +141,7 @@ final class AutoPilot {
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
             }
+            if (!comboAwaitingResult && (scoutTenDone || scoutFreeDone>0)) scoutRevealCardChosen=false;
             if(resultX!=null) return new Decision("결과 화면 닫기 X",resultX,false,false,false);
             if (!comboAwaitingResult && (scoutTenDone || scoutFreeDone>0))
                 return tapAt(lines,"확인","스카우트 결과 닫기",w,h,.61f,.74f);
@@ -162,7 +174,7 @@ final class AutoPilot {
             clubConfirmed=false; starterCardChosen=false; impactCardChosen=false;
             batterCardChosen=false; pitcherCardChosen=false; playerDetailSelected=false;
             reserveCardChosen=false;
-            scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0;
+            scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0; scoutRevealCardChosen=false;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
             teamExclusionVerified=false; teamExclusionTapPending=false;
             protectionTicketChosen=false;
@@ -230,8 +242,8 @@ final class AutoPilot {
         }
         if (compact.contains("출석체크") || (s.contains("출석")
             && (s.contains("보상") || s.contains("받기") || s.contains("티켓")))) {
-            if(compact.contains("신규출석체크") && firstAttendanceClaimed(image,w,h)) attendanceClaimed=true;
-            if(compact.contains("신규출석체크") && !attendanceClaimed) {
+            if(compact.contains("출석체크") && firstAttendanceClaimed(image,w,h)) attendanceClaimed=true;
+            if(compact.contains("출석체크") && !attendanceClaimed) {
                 if(!attendanceRewardOpened || ++attendanceCloseAttempts>=3) {
                     attendanceRewardOpened=true; attendanceCloseAttempts=0;
                     return gamePoint("신규 출석 첫날 보상 확인",w,h,.303f,.342f);
@@ -360,7 +372,15 @@ final class AutoPilot {
                 return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
             }
             Rect card=nextComboCard(image,lines,w,h,selected);
-            if(card==null) return stop("일반 카드 2장과 임팩트 카드 1장을 판별하지 못함");
+            if(card==null) {
+                if(selected==2 && ++comboMissingImpactFrames>=8) {
+                    // Only finish after repeated scans fail to find another Impact.
+                    stage=10; comboStarted=false; comboExpected=0; comboPositions.clear();
+                    return tapAt(lines,"뒤로가기","남은 임팩트 없음 · 조합 종료",w,h,.5f,.95f);
+                }
+                return wait("조합 카드 종류 재판독 " + comboMissingImpactFrames);
+            }
+            comboMissingImpactFrames=0;
             comboExpected=selected+1;
             comboPositions.add(cardPosition(card,w,h));
             return new Decision((selected<2?"일반 카드 ":"임팩트 카드 ")+comboExpected+"/3",card,false,false,false);
@@ -406,15 +426,14 @@ final class AutoPilot {
         boolean scoutDrawControls=s.contains("10회") || s.contains("무료") || s.contains("뽑기");
         if(premiumScoutEntered && !premiumScoutBottomReached
             && (premiumScoutText || s.contains("스카우트") || s.contains("선수 뽑기") || scoutDrawControls)) {
-            if(scoutScrollCount<3 || !scoutDrawControls) {
+            if(scoutScrollCount<3 || !s.replace(" ","").contains("고급스카우트")) {
                 if(scoutScrollCount>=8) return stop("프리미엄 스카우트 화면 끝을 찾지 못함");
                 scoutScrollCount++;
                 return swipeUp(w,h,"프리미엄 스카우트 목록 끝으로 이동 "+scoutScrollCount);
             }
             premiumScoutBottomReached=true;
         }
-        if (s.contains("고급 스카우트") || s.contains("선수 스카우트")
-            || (premiumScoutEntered && (s.contains("10회") || s.contains("무료") || s.contains("뽑기")))) {
+        if (premiumScoutEntered && s.replace(" ","").contains("고급스카우트")) {
             if(!s.contains("고급 스카우트")) {
                 if(!premiumScoutEntered && scoutScrollCount>=8) return stop("고급 스카우트 항목을 찾지 못함");
                 if(!premiumScoutEntered) {
