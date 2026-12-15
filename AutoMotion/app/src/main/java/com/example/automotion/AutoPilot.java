@@ -260,15 +260,37 @@ final class AutoPilot {
             lineupSwapStep=0;
             return tap(lines,"확인","라인업 저장",w,h);
         }
-        if ((s.contains("선수 교체") || s.contains("교체할 선수")) && s.contains("보관 선수")) {
-            if (!reserveCardChosen) {
-                String wanted = lineupSwapStep == 1 ? LINEUP_IMPACT : LINEUP_PITCHER;
-                Rect reserve=playerNamed(lines,w,h,wanted);
-                if(reserve==null) return wait(wanted+" 교체 카드를 찾지 못해 재확인");
-                reserveCardChosen=true;
-                return new Decision(wanted+" 보관 선수 선택",reserve,false,false,false);
+        String swapText=s.replaceAll("\\s+", "");
+        if (swapText.contains("선수교체") && (swapText.contains("후보")
+            || swapText.contains("보관선수") || swapText.contains("교체할선수"))) {
+            // The right-hand comparison card has a numeric set-deck score only after selection.
+            boolean selected=false;
+            for (Text.Line line : lines) {
+                Rect box=line.getBoundingBox();
+                if(box!=null && box.centerX()>w*.55 && box.centerX()<w*.69
+                    && box.centerY()>h*.30 && box.centerY()<h*.35
+                    && line.getText().trim().matches("[0-9]+")) selected=true;
             }
-            return tapAt(lines,"교체","선택한 선수로 교체",w,h,.50f,.93f);
+            if(selected) {
+                reserveCardChosen=false;
+                return point("선택 반영 확인 후 교체",w,h,.50f,.905f);
+            }
+            Rect reserve=null;
+            for(Text.Line line:lines) {
+                Rect box=line.getBoundingBox();
+                if(box==null || box.centerY()<h*.55 || box.centerY()>h*.69
+                    || box.centerX()<w*.22 || box.centerX()>w*.78) continue;
+                if(!OVR.matcher(line.getText()).find()) continue;
+                if(isImpactCard(image,box,line.getText(),w,h)) continue;
+                if(reserve==null || box.centerX()<reserve.centerX()) reserve=box;
+            }
+            if(reserve!=null) {
+                reserveCardChosen=true;
+                int x=Math.min(w-1,reserve.centerX()+(int)(h*.025));
+                int y=(int)(h*.62);
+                return new Decision("일반 후보 카드 선택",new Rect(x,y,x+1,y+1),false,false,false);
+            }
+            return wait("교체 후보 카드 재탐색");
         }
         if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
             return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
