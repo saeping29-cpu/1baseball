@@ -286,6 +286,20 @@ final class AutoPilot {
             if(lineupSwapStep==5) lineupSwapStep=6;
             return gamePoint("라인업 변경 사항 저장 확인",w,h,.60f,.627f);
         }
+        // Generic confirmation: exact OCR button label, never a sentence containing 확인.
+        // Result and destructive-reset guards above retain priority.
+        if(!compactText.contains("초기화") && !compactText.contains("조합확률")
+            && !compactText.contains("공유하기") && !compactText.contains("보호아이템선택")
+            && !comboAwaitingResult && !hasResultCard(lines,w,h)) {
+            Rect confirm=null;
+            for(Text.Line line:lines) {
+                Rect b=line.getBoundingBox();
+                if(b!=null && b.centerY()>h*.35f && b.centerX()>gameX(w,h,.10f)
+                    && b.centerX()<gameX(w,h,.95f) && line.getText().replaceAll("\\s+","").equals("확인"))
+                    confirm=b;
+            }
+            if(confirm!=null) return new Decision("확인 버튼 자동 터치",confirm,false,false,false);
+        }
         if (compactText.contains("상세정보") && compactText.contains("선수관리") && compactText.contains("교체")
             && (lineupSwapStep==1 || lineupSwapStep==4)) {
             return gamePoint("선택한 임팩트 선수 교체 열기",w,h,.853f,.903f);
@@ -532,7 +546,14 @@ final class AutoPilot {
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
                 && !s.contains("프리미엄 스카우트"))))
             return tap(lines,"스카우트","스카우트 메뉴 열기",w,h);
-        if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
+        // Never guess a confirmation coordinate from non-button text.
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerY()>h*.35f && b.centerX()>gameX(w,h,.10f)
+                && b.centerX()<gameX(w,h,.95f) && line.getText().replaceAll("\\s+","").equals("확인")
+                && !compactText.contains("초기화") && !comboAwaitingResult)
+                return new Decision("확인 버튼 자동 터치",b,false,false,false);
+        }
         if (comboStarted && (s.contains("조합") || s.contains("보관 선수"))) {
             return tapAt(lines,"조합","임팩트 조합 화면 복귀",w,h,.80f,.95f);
         }
