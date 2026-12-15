@@ -379,7 +379,7 @@ final class AutoPilot {
                 return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
             }
             if(selected<2 && impactGreenPixels(image,w,h,
-                gameX(w,h,selected==0?.058f:.167f),(int)(h*.678f))>=80)
+                gameX(w,h,selected==0?.058f:.167f),(int)(h*.678f))>=40)
                 return stop("일반 카드 위치에 임팩트 확인 · 재료 보호를 위해 중지");
             Rect card=selected<2
                 ? new Rect(gameX(w,h,selected==0?.058f:.167f),(int)(h*.68f),gameX(w,h,selected==0?.058f:.167f)+1,(int)(h*.68f)+1)
@@ -705,7 +705,7 @@ final class AutoPilot {
                 // ordinary cards and are too small to pass this area threshold.
                 int green=impactGreenPixels(image,w,h,cx,cy);
                 Rect slot=new Rect(cx,cy,cx+1,cy+1);
-                if(green>bestGreen && green>=80 && !comboPositions.contains(cardPosition(slot,w,h))) {
+                if(green>bestGreen && green>=40 && !comboPositions.contains(cardPosition(slot,w,h))) {
                     bestGreen=green;best=slot;
                 }
             }
@@ -734,7 +734,7 @@ final class AutoPilot {
             for(int x=cx-(int)(w*.023f);x<cx+(int)(w*.023f);x+=3) {
                 if(x<0||x>=w||y<0||y>=h)continue;
                 int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
-                if(g>75 && g>r*1.15f && g>b*.90f)green++;
+                if(g>65 && g>r*1.15f && g>b*1.05f)green++;
             }
         return green;
     }
