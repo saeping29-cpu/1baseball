@@ -164,11 +164,11 @@ final class AutoPilot {
             if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
             return tap(lines,"확인","초기화 경고 확인",w,h);
         }
-        if (s.contains("google") && s.contains("hive") && s.contains("apple")) {
+        if (s.contains("google") && s.contains("hive") && s.contains("apple") && !compactText.contains("스카우트")) {
             if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
             return tap(lines,"계정 초기화","게임 설정 · 계정 초기화",w,h);
         }
-        if (s.contains("게임 설정")) {
+        if (compactText.contains("게임설정") && !compactText.contains("퀵메뉴") && !compactText.contains("프리미엄스카우트") && !compactText.contains("선수스카우트")) {
             if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
             return tap(lines,"계정","게임 설정 · 계정",w,h);
         }
@@ -289,7 +289,7 @@ final class AutoPilot {
             lineupSwapStep=0;
             return tap(lines,"확인","라인업 저장",w,h);
         }
-        if (compactText.contains("선수교체") && (compactText.contains("보관선수")
+        if ((compactText.contains("선수교체") || compactText.contains("교체할선수")) && (compactText.contains("보관선수")
             || compactText.contains("후보") || compactText.contains("교체할선수"))) {
             // The currently equipped Impact card is above; select the reserve card below.
             // Confirm the right-hand preview is populated before pressing the bottom button.
@@ -300,14 +300,23 @@ final class AutoPilot {
                     || b.centerY()<h*.302f || b.centerY()>h*.35f) continue;
                 if(line.getText().trim().matches("[0-9]+")) selected=true;
             }
+            // A visible OVR on the right preview also confirms selection.
+            for(Text.Line line:lines) {
+                Rect b=line.getBoundingBox();
+                if(b!=null && b.centerX()>gameX(w,h,.625f) && b.centerX()<gameX(w,h,.765f)
+                    && b.centerY()>h*.068f && b.centerY()<h*.18f && OVR.matcher(line.getText()).find()) selected=true;
+            }
             if(selected) {
                 reserveCardChosen=false;
                 return gamePoint("선택한 보관 선수로 교체",w,h,.50f,.906f);
             }
             // First reserve card: reference 398,575 in 1536x922 screenshot.
             int cx=gameX(w,h,.054f), cy=Math.round(h*.624f);
-            if(impactGreenPixels(image,w,h,cx,cy)>=80)
-                return stop("첫 보관 카드가 임팩트로 감지되어 교체 중지");
+            if(impactGreenPixels(image,w,h,cx,cy)>=80) {
+                int second=gameX(w,h,.166f);
+                if(impactGreenPixels(image,w,h,second,cy)>=80) return stop("일반 보관 카드 확인 필요");
+                return gamePoint("두 번째 보관 선수 카드 중앙 선택",w,h,.166f,.624f);
+            }
             return gamePoint("첫 번째 보관 선수 카드 중앙 선택",w,h,.054f,.624f);
         }
         if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
@@ -451,6 +460,16 @@ final class AutoPilot {
                 return tap(lines,"확인","조건 미달 결과 확인 · 리세 재시작",w,h);
             }
         }
+        // Quick navigation must outrank generic close and scout handlers.
+        if (compactText.contains("퀵메뉴")) {
+            if(stage==10) return tapFirst(lines,new String[]{"구단 관리","계정"},"구단 관리 · 계정 이동",w,h);
+            if(scoutDone && !swapDone) return tap(lines,"라인업","라인업 교체 메뉴 열기",w,h);
+            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 · 조합 열기",w,h,.683f,.605f);
+            if(scoutDone) return wait("스카우트 완료 · 홈 이동 금지");
+            return tap(lines,"홈 메뉴","홈으로 이동",w,h);
+        }
+        if(scoutDone && (compactText.contains("프리미엄스카우트") || compactText.contains("선수스카우트")))
+            return gamePoint("스카우트 완료 · 상단 퀵 메뉴",w,h,.56f,.0325f);
         Rect close=closeMark(lines,w,h);
         if(close!=null) {
             if(lineupSwapStep==1) lineupSwapStep=2;
@@ -481,23 +500,29 @@ final class AutoPilot {
                 }
             }
             if(!scoutTenDone) {
+                // Only the purple purchase button, never the 10-draw promotional caption.
+                if(!purpleScoutButton(image,w,h,.50f,.81f)) return wait("고급 스카우트 10회 구매 버튼 위치 확인");
                 scoutTenDone=true;
-                return tapAt(lines,"10회","고급 스카우트 10회",w,h,.50f,.68f);
+                return gamePoint("고급 스카우트 10회 구매",w,h,.50f,.81f);
             }
             if(scoutFreeDone<2) {
-                scoutFreeDone++;
-                return tapAt(lines,"무료","고급 스카우트 무료 "+scoutFreeDone+"/2",w,h,.34f,.68f);
+                Rect free=null;
+                for(Text.Line line:lines) {
+                    Rect b=line.getBoundingBox();
+                    if(b!=null && b.centerX()>gameX(w,h,.24f) && b.centerX()<gameX(w,h,.42f)
+                        && b.centerY()>h*.70f && b.centerY()<h*.85f
+                        && line.getText().replace(" ","").contains("무료") 
+                        && purpleScoutButton(image,w,h,.33f,b.centerY()/(float)h)) free=b;
+                }
+                if(free!=null) {
+                    scoutFreeDone++;
+                    return new Decision("고급 스카우트 무료 "+scoutFreeDone+"/2",free,false,false,false);
+                }
             }
             scoutDone=true;
-            if(!comboStarted) return tapAt(lines,"뒤로가기","스카우트 종료 후 임팩트 조합",w,h,.50f,.985f);
+            return gamePoint("스카우트 종료 · 상단 퀵 메뉴",w,h,.56f,.0325f);
         }
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
-        if (compact.contains("퀵메뉴")) {
-            if(stage==10) return tapFirst(lines,new String[]{"구단 관리","계정"},"구단 관리 · 계정 이동",w,h);
-            if(scoutDone && !swapDone) return tap(lines,"라인업","라인업 교체 메뉴 열기",w,h);
-            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 · 조합 열기",w,h,.683f,.605f);
-            return tap(lines,"홈 메뉴","홈으로 이동",w,h);
-        }
         if(stage==10 && compact.contains("구단관리")) {
             if(compact.contains("계정초기화")) return tap(lines,"계정 초기화","계정 초기화 열기",w,h);
             if(compact.contains("계정")) return tap(lines,"계정","구단 관리 · 계정",w,h);
@@ -642,8 +667,19 @@ final class AutoPilot {
         int x=w/2;
         return new Decision(message,new Rect(x,(int)(h*.82),x,(int)(h*.27)),false,false,false,true);
     }
+    private boolean purpleScoutButton(Bitmap image,int w,int h,float gx,float gy) {
+        int cx=gameX(w,h,gx),cy=Math.round(h*gy),purple=0,total=0;
+        for(int dy=-12;dy<=12;dy+=3) for(int dx=-25;dx<=25;dx+=5) {
+            int x=cx+Math.round(dx*w/1536f),y=cy+Math.round(dy*h/922f);
+            if(x<0||x>=w||y<0||y>=h) continue;
+            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            total++;if(b>100 && b>g*1.4f && r>g*1.15f)purple++;
+        }
+        return total>0 && purple*4>=total;
+    }
     private int gameX(int w,int h,float x) {
-        return Math.round(w*(w>h*1.3f ? .23f+.54f*x : x));
+        float viewport=Math.min(w,h*(830f/922f));
+        return Math.round((w-viewport)*.5f+viewport*x);
     }
     private Decision gamePoint(String message,int w,int h,float x,float y) {
         int px=gameX(w,h,x), py=Math.round(h*y);
