@@ -111,11 +111,30 @@ final class AutoPilot {
         }
         String s = body.toString().toLowerCase(Locale.ROOT);
         String compactText=s.replaceAll("\\s+","");
+        boolean replacementScreen=(compactText.contains("선수교체") || compactText.contains("교체할선수"))
+            && (compactText.contains("보관선수") || compactText.contains("후보") || compactText.contains("교체할선수"));
         boolean comboScreen=compactText.contains("조합확률") && compactText.contains("조합하기");
         if(compactText.contains("라인업") && (compactText.contains("선수를터치해서") ||
             compactText.contains("투수는선발") || compactText.contains("타자는") ||
             compactText.contains("선수상세정보를확인해보세요")))
             return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
+        if (replacementScreen && !compactText.contains("교체하시겠습니까") && !compactText.contains("교체를진행")) {
+            // Preview must actually contain a card, not the empty gray silhouette.
+            if(reserveTileVisible(image,w,h,.697f,.170f)) {
+                reserveCardChosen=true;
+                return gamePoint("선택 반영 완료 · 교체 버튼",w,h,.50f,.906f);
+            }
+            // Reserve cards start at x398,575 and advance by 92 reference pixels.
+            // Search actual occupied tiles; do not depend on player names or OVR OCR.
+            for(int row=0;row<2;row++) for(int col=0;col<9;col++) {
+                float gx=.0542f+col*.111f, gy=.624f+row*.146f;
+                if(!reserveTileVisible(image,w,h,gx,gy))continue;
+                int cx=gameX(w,h,gx),cy=Math.round(h*gy);
+                if(impactGreenPixels(image,w,h,cx,cy)>=80)continue;
+                return gamePoint("일반 보관 선수 카드 중앙 선택",w,h,gx,gy);
+            }
+            return wait("교체 가능한 일반 보관 카드 확인 대기");
+        }
         if(compactText.contains("새로운출석시작"))
             return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
         if((compactText.contains("선택한카드변경") || compactText.contains("변경을원할시"))
@@ -313,36 +332,6 @@ final class AutoPilot {
         if (compactText.contains("상세정보") && compactText.contains("선수관리") && compactText.contains("교체")
             && (lineupSwapStep==1 || lineupSwapStep==4)) {
             return gamePoint("선택한 임팩트 선수 교체 열기",w,h,.853f,.903f);
-        }
-        if ((compactText.contains("선수교체") || compactText.contains("교체할선수")) && (compactText.contains("보관선수")
-            || compactText.contains("후보") || compactText.contains("교체할선수"))) {
-            // The currently equipped Impact card is above; select the reserve card below.
-            // Confirm the right-hand preview is populated before pressing the bottom button.
-            boolean selected=false;
-            for (Text.Line line:lines) {
-                Rect b=line.getBoundingBox();
-                if(b==null || b.centerX()<gameX(w,h,.63f) || b.centerX()>gameX(w,h,.77f)
-                    || b.centerY()<h*.302f || b.centerY()>h*.35f) continue;
-                if(line.getText().trim().matches("[0-9]+")) selected=true;
-            }
-            // A visible OVR on the right preview also confirms selection.
-            for(Text.Line line:lines) {
-                Rect b=line.getBoundingBox();
-                if(b!=null && b.centerX()>gameX(w,h,.625f) && b.centerX()<gameX(w,h,.765f)
-                    && b.centerY()>h*.068f && b.centerY()<h*.18f && OVR.matcher(line.getText()).find()) selected=true;
-            }
-            if(selected) {
-                reserveCardChosen=true;
-                return gamePoint("선택한 보관 선수로 교체",w,h,.50f,.906f);
-            }
-            // First reserve card: reference 398,575 in 1536x922 screenshot.
-            int cx=gameX(w,h,.054f), cy=Math.round(h*.624f);
-            if(impactGreenPixels(image,w,h,cx,cy)>=80) {
-                int second=gameX(w,h,.166f);
-                if(impactGreenPixels(image,w,h,second,cy)>=80) return stop("일반 보관 카드 확인 필요");
-                return gamePoint("두 번째 보관 선수 카드 중앙 선택",w,h,.166f,.624f);
-            }
-            return gamePoint("첫 번째 보관 선수 카드 중앙 선택",w,h,.054f,.624f);
         }
         if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
             return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
@@ -714,6 +703,18 @@ final class AutoPilot {
             total++;if(b>100 && b>g*1.4f && r>g*1.15f)purple++;
         }
         return total>0 && purple*4>=total;
+    }
+    private boolean reserveTileVisible(Bitmap image,int w,int h,float gx,float gy) {
+        int cx=gameX(w,h,gx),cy=Math.round(h*gy),color=0,total=0;
+        int rx=Math.max(4,Math.round(h*.030f)),ry=Math.max(5,Math.round(h*.045f));
+        for(int y=cy-ry;y<=cy+ry;y+=3) for(int x=cx-rx;x<=cx+rx;x+=3) {
+            if(x<0||x>=w||y<0||y>=h)continue;
+            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            int hi=Math.max(r,Math.max(g,b)),lo=Math.min(r,Math.min(g,b));
+            if(hi-lo>35 && hi>85)color++;
+            total++;
+        }
+        return total>0 && color*12>=total;
     }
     private int gameX(int w,int h,float x) {
         float viewport=Math.min(w,h*(830f/922f));
