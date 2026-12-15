@@ -114,6 +114,10 @@ final class AutoPilot {
         boolean replacementScreen=(compactText.contains("선수교체") || compactText.contains("교체할선수"))
             && (compactText.contains("보관선수") || compactText.contains("후보") || compactText.contains("교체할선수"));
         boolean comboScreen=compactText.contains("조합확률") && compactText.contains("조합하기");
+        // Combination help uses the same top-right X as lineup help.
+        // Require a visible white diagonal cross to avoid closing normal game screens.
+        if(compactText.contains("조합") && tutorialCloseVisible(image,w,h))
+            return gamePoint("조합 설명 X 닫기",w,h,.958f,.045f);
         if(compactText.contains("라인업") && (compactText.contains("선수를터치해서") ||
             compactText.contains("투수는선발") || compactText.contains("타자는") ||
             compactText.contains("선수상세정보를확인해보세요")))
@@ -426,9 +430,9 @@ final class AutoPilot {
             Rect card=nextComboCard(image,lines,w,h,selected);
             if(card==null) {
                 if(selected==2) {
-                    int[] now=reserveFingerprint(image,w,h);
+                    int[] reserveNow=reserveFingerprint(image,w,h);
                     if(comboReserveBeforeScroll!=null) {
-                        if(reserveDifference(now,comboReserveBeforeScroll)<12) comboStableBottomChecks++;
+                        if(reserveDifference(reserveNow,comboReserveBeforeScroll)<12) comboStableBottomChecks++;
                         else {comboStableBottomChecks=0;comboObservedScroll=true;}
                     }
                     if(comboStableBottomChecks>=2) {
@@ -438,7 +442,7 @@ final class AutoPilot {
                         return tapAt(lines,"뒤로가기","임팩트 소진 확인 · 초기화 경로 이동",w,h,.50f,.98f);
                     }
                     if(comboScrollAttempts>=12) return stop("보관 선수 목록 끝 확인 실패 · 수동 점검 필요");
-                    comboReserveBeforeScroll=now;comboScrollAttempts++;
+                    comboReserveBeforeScroll=reserveNow;comboScrollAttempts++;
                     int x=gameX(w,h,.52f);
                     return new Decision("보관 선수 임팩트 계속 탐색 "+comboScrollAttempts,
                         new Rect(x,(int)(h*.85f),x,(int)(h*.59f)),false,false,false,true);
@@ -715,6 +719,31 @@ final class AutoPilot {
             total++;
         }
         return total>0 && color*12>=total;
+    }
+    private boolean tutorialCloseVisible(Bitmap image,int w,int h) {
+        int cx=gameX(w,h,.958f),cy=Math.round(h*.045f);
+        int radius=Math.max(5,Math.round(h*.014f));
+        int armA=0,armB=0,off=0,armTotal=0,offTotal=0;
+        for(int i=-radius;i<=radius;i++) {
+            if(Math.abs(i)<radius/3)continue;
+            boolean a=false,b=false;
+            for(int d=-2;d<=2;d++) {
+                a|=tutorialWhite(image,cx+i,cy+i+d);
+                b|=tutorialWhite(image,cx+i,cy-i+d);
+            }
+            if(a)armA++;
+            if(b)armB++;
+            armTotal++;
+            if(tutorialWhite(image,cx+i,cy))off++;
+            offTotal++;
+        }
+        return armTotal>0 && armA*100>=armTotal*55 && armB*100>=armTotal*55
+            && off*100<offTotal*65;
+    }
+    private boolean tutorialWhite(Bitmap image,int x,int y) {
+        if(x<0||x>=image.getWidth()||y<0||y>=image.getHeight())return false;
+        int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+        return Math.min(r,Math.min(g,b))>=185 && Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))<=45;
     }
     private int gameX(int w,int h,float x) {
         float viewport=Math.min(w,h*(830f/922f));
