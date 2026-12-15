@@ -289,15 +289,26 @@ final class AutoPilot {
             lineupSwapStep=0;
             return tap(lines,"확인","라인업 저장",w,h);
         }
-        if ((s.contains("선수 교체") || s.contains("교체할 선수")) && s.contains("보관 선수")) {
-            if (!reserveCardChosen) {
-                String wanted = lineupSwapStep == 1 ? LINEUP_IMPACT : LINEUP_PITCHER;
-                Rect reserve=playerNamed(lines,w,h,wanted);
-                if(reserve==null) return wait(wanted+" 교체 카드를 찾지 못해 재확인");
-                reserveCardChosen=true;
-                return new Decision(wanted+" 보관 선수 선택",reserve,false,false,false);
+        if (compactText.contains("선수교체") && (compactText.contains("보관선수")
+            || compactText.contains("후보") || compactText.contains("교체할선수"))) {
+            // The currently equipped Impact card is above; select the reserve card below.
+            // Confirm the right-hand preview is populated before pressing the bottom button.
+            boolean selected=false;
+            for (Text.Line line:lines) {
+                Rect b=line.getBoundingBox();
+                if(b==null || b.centerX()<gameX(w,h,.63f) || b.centerX()>gameX(w,h,.77f)
+                    || b.centerY()<h*.302f || b.centerY()>h*.35f) continue;
+                if(line.getText().trim().matches("[0-9]+")) selected=true;
             }
-            return tapAt(lines,"교체","선택한 선수로 교체",w,h,.50f,.93f);
+            if(selected) {
+                reserveCardChosen=false;
+                return gamePoint("선택한 보관 선수로 교체",w,h,.50f,.906f);
+            }
+            // First reserve card: reference 398,575 in 1536x922 screenshot.
+            int cx=gameX(w,h,.054f), cy=Math.round(h*.624f);
+            if(impactGreenPixels(image,w,h,cx,cy)>=80)
+                return stop("첫 보관 카드가 임팩트로 감지되어 교체 중지");
+            return gamePoint("첫 번째 보관 선수 카드 중앙 선택",w,h,.054f,.624f);
         }
         if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
             return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
@@ -495,7 +506,7 @@ final class AutoPilot {
         if(s.contains("구단 관리") && s.contains("조합") && s.contains("포지션"))
             return gamePoint("구단 관리 · 조합 열기",w,h,.824f,.78f);
         if (scoutDone && !comboStarted && s.contains("스카우트"))
-            return gamePoint("퀵 메뉴 열기",w,h,.024f,.08f);
+            return gamePoint("퀵 메뉴 역삼각형 열기",w,h,.56f,.0325f);
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
                 && !s.contains("프리미엄 스카우트"))))
@@ -510,8 +521,8 @@ final class AutoPilot {
         }
         if (s.contains("라인업") && s.contains("스카우트")) {
             if(stage==10) return point("초기화 메뉴 열기",w,h,.025f,.08f);
-            if(scoutDone && !swapDone) return gamePoint("퀵 메뉴 열기 · 라인업 교체",w,h,.024f,.08f);
-            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 열기 · 임팩트 조합",w,h,.024f,.08f);
+            if(scoutDone && !swapDone) return gamePoint("퀵 메뉴 역삼각형 · 라인업 교체",w,h,.56f,.0325f);
+            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 역삼각형 · 임팩트 조합",w,h,.56f,.0325f);
             if(!scoutDone) return tap(lines,"스카우트","스카우트 열기",w,h);
             if(!swapDone) return tap(lines,"라인업","라인업 열기",w,h);
             return tap(lines,"선수 관리","조합 메뉴 열기",w,h);
