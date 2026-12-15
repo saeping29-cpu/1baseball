@@ -59,6 +59,8 @@ final class AutoPilot {
     private boolean teamExclusionVerified;
     private boolean teamExclusionTapPending;
     private boolean attendanceSkipped;
+    private boolean attendanceClaimed;
+    private boolean attendanceRewardOpened;
     private int attendanceCloseAttempts;
     private boolean premiumScoutEntered;
     private boolean premiumScoutBottomReached;
@@ -166,7 +168,7 @@ final class AutoPilot {
             protectionTicketChosen=false;
             protectionSlotOpened=false;
             lineupSwapStep=0;
-            attendanceSkipped=false; attendanceCloseAttempts=0;
+            attendanceSkipped=false; attendanceClaimed=false; attendanceRewardOpened=false; attendanceCloseAttempts=0;
             premiumScoutEntered=false; premiumScoutBottomReached=false;
             teamTapped=true;
             Decision select=tap(lines,"선택","구단 선택 확인",w,h);
@@ -221,13 +223,30 @@ final class AutoPilot {
             return tap(lines,"스킵","튜토리얼 건너뛰기",w,h);
         }
         String compact=s.replace(" ","");
+        if(compact.contains("출석보상") && (compact.contains("획득하셨습니다") || compact.contains("획득했습니다")
+            || compact.contains("이미획득") || compact.contains("이미수령"))) {
+            attendanceClaimed=true;
+            return point("출석 보상 획득 확인",w,h,.50f,.604f);
+        }
         if (compact.contains("출석체크") || (s.contains("출석")
             && (s.contains("보상") || s.contains("받기") || s.contains("티켓")))) {
+            if(compact.contains("신규출석체크") && !attendanceClaimed) {
+                if(!attendanceRewardOpened || ++attendanceCloseAttempts>=3) {
+                    attendanceRewardOpened=true; attendanceCloseAttempts=0;
+                    return point("신규 출석 첫날 보상 확인",w,h,.394f,.342f);
+                }
+                return wait("출석 보상 팝업 대기");
+            }
+            if(compact.contains("받기") || compact.contains("모두받기") || compact.contains("수령하기"))
+                return tapFirst(lines,new String[]{"모두 받기","받기","수령하기"},"출석 보상 받기",w,h);
+            if(compact.contains("수령완료") || compact.contains("받기완료") || compact.contains("출석완료")
+                || compact.contains("보상수령") || compact.contains("획득완료")
+                || compact.contains("이미수령") || compact.contains("이미획득")) attendanceClaimed=true;
+            if(!attendanceClaimed) return wait("출석 보상 수령 상태 확인 대기");
             attendanceSkipped=true;
             Rect attendanceX=closeMark(lines,w,h);
-            if(attendanceX!=null) return new Decision("출석 보상 건너뛰기 X",attendanceX,false,false,false);
-            attendanceCloseAttempts++;
-            return point("출석을 건너뛰고 창 닫기",w,h,.50f,.96f);
+            if(attendanceX!=null) return new Decision("출석 보상 완료 후 닫기 X",attendanceX,false,false,false);
+            return point("출석 완료 화면 닫기",w,h,.50f,.935f);
         }
         if (s.contains("티켓") && (s.contains("보상") || s.contains("받기") || s.contains("획득")))
             return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"티켓 보상 받기",w,h);
@@ -413,7 +432,6 @@ final class AutoPilot {
             scoutDone=true;
             if(!comboStarted) return tapAt(lines,"뒤로가기","스카우트 종료 후 임팩트 조합",w,h,.50f,.985f);
         }
-        if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
         if (s.contains("퀵 메뉴")) {
             if(stage==10) return tap(lines,"설정","게임 설정 열기",w,h);
@@ -426,7 +444,12 @@ final class AutoPilot {
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
                 && !s.contains("프리미엄 스카우트"))))
+            if(!attendanceClaimed) return point("출석 보상 확인 화면 열기",w,h,.748f,.26f);
+        if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
+            || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
+                && !s.contains("프리미엄 스카우트"))))
             return tap(lines,"스카우트","스카우트 메뉴 열기",w,h);
+        if(s.contains("확인")) return tapAt(lines,"확인","확인 버튼",w,h,.61f,.74f);
         if (comboStarted && (s.contains("조합") || s.contains("보관 선수"))) {
             return tapAt(lines,"조합","임팩트 조합 화면 복귀",w,h,.80f,.95f);
         }
