@@ -97,25 +97,36 @@ final class AutoPilot {
         String s = body.toString().toLowerCase(Locale.ROOT);
         if (s.contains("networking") || s.contains("loading") || s.contains("로딩") || s.contains("네트워크"))
             return wait("네트워크/로딩 대기");
-        // Prioritize actual skip button over team and attendance rules.
-        for (Text.Line line : lines) {
-            Rect box=line.getBoundingBox();
-            String t=line.getText().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-            if (box!=null && t.matches("(스킵(하기)?|skip|건너뛰기)[>»›]*")) {
-                introductionSkipped=true;
-                return new Decision("스킵 버튼 우선 터치",box,false,false,false);
-            }
-            for (Text.Element element : line.getElements()) {
-                String e=element.getText().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-                Rect eb=element.getBoundingBox();
-                if (eb!=null && e.matches("(스킵|skip|건너뛰기)[>»›]*")) {
+        // Confirm the skip dialog before looking for the initial skip button.
+        String skipText=s.replaceAll("\\s+", "");
+        boolean skipDialog=(skipText.contains("튜토리얼") && skipText.contains("스킵"))
+            || skipText.contains("튜토리얼을건너뛰");
+        if (skipDialog && (skipText.contains("확인") || skipText.contains("취소"))) {
+            for (Text.Line line : lines) {
+                Rect box=line.getBoundingBox();
+                if (box!=null && line.getText().replaceAll("\\s+", "").equals("확인")
+                    && box.centerY()>h*.48 && box.centerY()<h*.80) {
                     introductionSkipped=true;
-                    return new Decision("스킵 버튼 우선 터치",eb,false,false,false);
+                    return new Decision("튜토리얼 확인 터치",box,false,false,false);
+                }
+            }
+            introductionSkipped=true;
+            return point("튜토리얼 확인 위치 보정",w,h,.60f,.628f);
+        }
+        if (!introductionSkipped) {
+            for (Text.Line line : lines) {
+                Rect box=line.getBoundingBox();
+                String t=line.getText().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+                if (box!=null && t.matches("(스킵(하기)?|skip|건너뛰기)[>»›]*"))
+                    return new Decision("튜토리얼 건너뛰기",box,false,false,false);
+                for (Text.Element element : line.getElements()) {
+                    Rect eb=element.getBoundingBox();
+                    String e=element.getText().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+                    if (eb!=null && e.matches("(스킵|skip|건너뛰기)[>»›]*"))
+                        return new Decision("튜토리얼 건너뛰기",eb,false,false,false);
                 }
             }
         }
-        if (s.replaceAll("\\s+", "").contains("스킵") || s.contains("skip"))
-            return wait("스킵 버튼 위치 재탐색");
         String label = s.replaceAll("[0-9\\s]", "");
         if (label.equals(previous)) sameScreen++; else { previous=label; sameScreen=0; unknownFrames=0; }
         if (sameScreen > 25) { sameScreen=0; return wait("같은 화면 재확인 중"); }
@@ -164,6 +175,7 @@ final class AutoPilot {
             || (s.contains("두산 베어스") && s.contains("선수 라인업"))) {
             if(teamTapped) return wait("구단 선택 화면 전환 대기");
             stage=0;
+            introductionSkipped=false;
             scoutDone=false; swapDone=false; comboPositions.clear(); comboExpected=0;
             clubConfirmed=false; starterCardChosen=false; impactCardChosen=false;
             batterCardChosen=false; pitcherCardChosen=false; playerDetailSelected=false;
