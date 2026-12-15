@@ -105,7 +105,8 @@ final class AutoPilot {
         String compactText=s.replaceAll("\\s+","");
         if(compactText.contains("새로운출석시작"))
             return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
-        if(compactText.contains("선택한카드를변경") && compactText.contains("선택하기"))
+        if((compactText.contains("선택한카드변경") || compactText.contains("변경을원할시"))
+            && compactText.contains("선택하기"))
             return gamePoint("스카우트 카드 선택하기",w,h,.50f,.936f);
         if(compactText.contains("원하는카드를선택")) {
             if(scoutRevealCardChosen) return wait("선택한 카드 화면 전환 대기");
@@ -360,24 +361,23 @@ final class AutoPilot {
             comboStarted=true;
             int selected=selectedComboCards(image,lines,w,h);
             if(selected<comboExpected) return wait("조합 선택 반영 대기");
-            if(selected>=3 && !protectionApplied(image,w,h) && !protectionSlotOpened) {
+            if(selected>=3 && !protectionTicketChosen && !protectionSlotOpened) {
                 protectionSlotOpened=true;
                 return point("추가 효과 보호권 슬롯 열기",w,h,.605f,.465f);
             }
-            if(selected>=3 && !protectionApplied(image,w,h))
+            if(selected>=3 && !protectionTicketChosen)
                 return wait("보호권 적용 확인 대기");
             if(selected>=3) {
                 comboExpected=0;comboPositions.clear();
                 comboAwaitingResult=true;
                 return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
             }
-            Rect card=nextComboCard(image,lines,w,h,selected);
+            Rect card=selected<2
+                ? new Rect(gameX(w,h,selected==0?.058f:.167f),(int)(h*.68f),gameX(w,h,selected==0?.058f:.167f)+1,(int)(h*.68f)+1)
+                : nextComboCard(image,lines,w,h,selected);
             if(card==null) {
-                if(selected==2 && ++comboMissingImpactFrames>=8) {
-                    // Only finish after repeated scans fail to find another Impact.
-                    stage=10; comboStarted=false; comboExpected=0; comboPositions.clear();
-                    return tapAt(lines,"뒤로가기","남은 임팩트 없음 · 조합 종료",w,h,.5f,.95f);
-                }
+                if(selected==2 && ++comboMissingImpactFrames>=8)
+                    return wait("보이는 카드에 임팩트 없음 · 다음 목록 확인 필요");
                 return wait("조합 카드 종류 재판독 " + comboMissingImpactFrames);
             }
             comboMissingImpactFrames=0;
@@ -385,7 +385,8 @@ final class AutoPilot {
             comboPositions.add(cardPosition(card,w,h));
             return new Decision((selected<2?"일반 카드 ":"임팩트 카드 ")+comboExpected+"/3",card,false,false,false);
         }
-        if (hasResultCard(lines,w,h)) {
+        if (!s.contains("스카우트") && !s.contains("조합 확률")
+            && !compactText.contains("선택한카드변경") && hasResultCard(lines,w,h)) {
             String cardText=cardRegionText(lines,w,h);
             matchedNamedTarget=matchesTarget(cardText);
             int ovr=resultOvr(lines,w,h);
@@ -661,6 +662,28 @@ final class AutoPilot {
     }
     private Rect nextComboCard(Bitmap image,List<Text.Line> lines,int w,int h,int selectedIndex) {
         Rect normal=null,impact=null;int normalOvr=100,impactOvr=100;
+        // Scan every visible reserve tile, not just the two tutorial Impact names.
+        if(selectedIndex==2) {
+            int bestGreen=0; Rect best=null;
+            for(int row=0;row<2;row++) for(int col=0;col<(row==0?9:5);col++) {
+                float gx=.058f+col*.109f, gy=row==0?.678f:.819f;
+                int cx=gameX(w,h,gx),cy=(int)(h*gy),green=0;
+                // Impact has a broad lime-green textured background. Sample the
+                // entire visible card face; tiny neon position badges occur on
+                // ordinary cards and are too small to pass this area threshold.
+                for(int y=cy-(int)(h*.060f);y<cy+(int)(h*.054f);y+=3)
+                    for(int x=cx-(int)(w*.023f);x<cx+(int)(w*.023f);x+=3) {
+                        if(x<0||x>=w||y<0||y>=h)continue;
+                        int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                        if(g>75 && g>r*1.15f && g>b*.90f)green++;
+                    }
+                Rect slot=new Rect(cx,cy,cx+1,cy+1);
+                if(green>bestGreen && green>=80 && !comboPositions.contains(cardPosition(slot,w,h))) {
+                    bestGreen=green;best=slot;
+                }
+            }
+            if(best!=null)return best;
+        }
         if(selectedIndex==2) for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
             if(b!=null && b.centerY()>h*.58 && b.centerY()<h*.91
