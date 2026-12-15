@@ -230,10 +230,11 @@ final class AutoPilot {
         }
         if (compact.contains("출석체크") || (s.contains("출석")
             && (s.contains("보상") || s.contains("받기") || s.contains("티켓")))) {
+            if(compact.contains("신규출석체크") && firstAttendanceClaimed(image,w,h)) attendanceClaimed=true;
             if(compact.contains("신규출석체크") && !attendanceClaimed) {
                 if(!attendanceRewardOpened || ++attendanceCloseAttempts>=3) {
                     attendanceRewardOpened=true; attendanceCloseAttempts=0;
-                    return point("신규 출석 첫날 보상 확인",w,h,.394f,.342f);
+                    return gamePoint("신규 출석 첫날 보상 확인",w,h,.303f,.342f);
                 }
                 return wait("출석 보상 팝업 대기");
             }
@@ -246,7 +247,7 @@ final class AutoPilot {
             attendanceSkipped=true;
             Rect attendanceX=closeMark(lines,w,h);
             if(attendanceX!=null) return new Decision("출석 보상 완료 후 닫기 X",attendanceX,false,false,false);
-            return point("출석 완료 화면 닫기",w,h,.50f,.935f);
+            return gamePoint("출석 완료 화면 닫기",w,h,.50f,.935f);
         }
         if (s.contains("티켓") && (s.contains("보상") || s.contains("받기") || s.contains("획득")))
             return tapFirst(lines,new String[]{"모두 받기","받기","확인"},"티켓 보상 받기",w,h);
@@ -345,7 +346,7 @@ final class AutoPilot {
                 teamExclusionVerified=true;
             }
             comboStarted=true;
-            int selected=selectedComboCards(lines,w,h);
+            int selected=selectedComboCards(image,lines,w,h);
             if(selected<comboExpected) return wait("조합 선택 반영 대기");
             if(selected>=3 && !protectionApplied(image,w,h) && !protectionSlotOpened) {
                 protectionSlotOpened=true;
@@ -358,11 +359,11 @@ final class AutoPilot {
                 comboAwaitingResult=true;
                 return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
             }
-            Rect card=nextComboCard(image,lines,w,h,comboPositions.size());
+            Rect card=nextComboCard(image,lines,w,h,selected);
             if(card==null) return stop("일반 카드 2장과 임팩트 카드 1장을 판별하지 못함");
             comboExpected=selected+1;
             comboPositions.add(cardPosition(card,w,h));
-            return new Decision((comboPositions.size()==1?"임팩트 카드 ":"일반 카드 ")+comboExpected+"/3",card,false,false,false);
+            return new Decision((selected<2?"일반 카드 ":"임팩트 카드 ")+comboExpected+"/3",card,false,false,false);
         }
         if (hasResultCard(lines,w,h)) {
             String cardText=cardRegionText(lines,w,h);
@@ -433,18 +434,20 @@ final class AutoPilot {
             if(!comboStarted) return tapAt(lines,"뒤로가기","스카우트 종료 후 임팩트 조합",w,h,.50f,.985f);
         }
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
-        if (s.contains("퀵 메뉴")) {
+        if (compact.contains("퀵메뉴")) {
             if(stage==10) return tap(lines,"설정","게임 설정 열기",w,h);
             if(scoutDone && !swapDone) return tap(lines,"라인업","라인업 교체 메뉴 열기",w,h);
-            if(scoutDone && !comboStarted) return tap(lines,"조합","임팩트 조합 메뉴 열기",w,h);
+            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 · 조합 열기",w,h,.683f,.605f);
             return tap(lines,"홈 메뉴","홈으로 이동",w,h);
         }
+        if(s.contains("구단 관리") && s.contains("조합") && s.contains("포지션"))
+            return gamePoint("구단 관리 · 조합 열기",w,h,.824f,.78f);
         if (scoutDone && !comboStarted && s.contains("스카우트"))
-            return point("퀵 메뉴 열기",w,h,.025f,.08f);
+            return gamePoint("퀵 메뉴 열기",w,h,.024f,.08f);
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
                 && !s.contains("프리미엄 스카우트"))))
-            if(!attendanceClaimed) return point("출석 보상 확인 화면 열기",w,h,.748f,.26f);
+            if(!attendanceClaimed) return gamePoint("출석 보상 확인 화면 열기",w,h,.959f,.26f);
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
                 && !s.contains("프리미엄 스카우트"))))
@@ -455,8 +458,8 @@ final class AutoPilot {
         }
         if (s.contains("라인업") && s.contains("스카우트")) {
             if(stage==10) return point("초기화 메뉴 열기",w,h,.025f,.08f);
-            if(scoutDone && !swapDone) return point("퀵 메뉴 열기 · 라인업 교체",w,h,.025f,.08f);
-            if(scoutDone && !comboStarted) return point("퀵 메뉴 열기 · 임팩트 조합",w,h,.025f,.08f);
+            if(scoutDone && !swapDone) return gamePoint("퀵 메뉴 열기 · 라인업 교체",w,h,.024f,.08f);
+            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 열기 · 임팩트 조합",w,h,.024f,.08f);
             if(!scoutDone) return tap(lines,"스카우트","스카우트 열기",w,h);
             if(!swapDone) return tap(lines,"라인업","라인업 열기",w,h);
             return tap(lines,"선수 관리","조합 메뉴 열기",w,h);
@@ -576,6 +579,22 @@ final class AutoPilot {
         int x=w/2;
         return new Decision(message,new Rect(x,(int)(h*.82),x,(int)(h*.27)),false,false,false,true);
     }
+    private int gameX(int w,int h,float x) {
+        return Math.round(w*(w>h*1.3f ? .23f+.54f*x : x));
+    }
+    private Decision gamePoint(String message,int w,int h,float x,float y) {
+        int px=gameX(w,h,x), py=Math.round(h*y);
+        return new Decision(message,new Rect(px,py,px+1,py+1),false,false,false);
+    }
+    private boolean firstAttendanceClaimed(Bitmap image,int w,int h) {
+        int yellow=0;
+        for(int y=(int)(h*.31f);y<(int)(h*.36f);y+=2)
+            for(int x=gameX(w,h,.272f);x<gameX(w,h,.285f);x+=2) {
+                int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                if(r>170 && g>125 && b<110) yellow++;
+            }
+        return yellow>=4;
+    }
     private Rect singleReserve(List<Text.Line> lines,int w,int h) {
         Rect found=null;
         for (Text.Line line:lines) {
@@ -599,17 +618,36 @@ final class AutoPilot {
         }
         return found;
     }
-    private int selectedComboCards(List<Text.Line> lines,int w,int h) {
+    private int selectedComboCards(Bitmap image,List<Text.Line> lines,int w,int h) {
         int count=0;
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
             if(b!=null && b.centerY()>h*.17 && b.centerY()<h*.38
                 && b.centerX()>w*.25 && b.centerX()<w*.75 && OVR.matcher(line.getText()).find()) count++;
         }
-        return count;
+        int visible=0;
+        for(float slot:new float[]{.28f,.39f,.50f,.61f,.72f}) {
+            int cx=gameX(w,h,slot),dark=0,total=0;
+            for(int y=(int)(h*.31f);y<(int)(h*.34f);y+=2)
+                for(int x=cx-12;x<=cx+12;x+=2) {
+                    if(x<0 || x>=w) continue;
+                    int p=image.getPixel(x,y);
+                    if(Math.max((p>>16)&255,Math.max((p>>8)&255,p&255))<125) dark++;
+                    total++;
+                }
+            if(total==0 || dark*4<total) break;
+            visible++;
+        }
+        return visible>0 ? visible : count;
     }
     private Rect nextComboCard(Bitmap image,List<Text.Line> lines,int w,int h,int selectedIndex) {
         Rect normal=null,impact=null;int normalOvr=100,impactOvr=100;
+        if(selectedIndex==2) for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerY()>h*.58 && b.centerY()<h*.91
+                && line.getText().replace(" ","").contains(LINEUP_IMPACT)
+                && !comboPositions.contains(cardPosition(b,w,h))) return b;
+        }
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
             if(b==null || b.centerY()<h*.47 || b.centerY()>h*.83
@@ -622,9 +660,9 @@ final class AutoPilot {
             if(isImpact && ovr<impactOvr) {impactOvr=ovr;impact=b;}
             if(!isImpact && ovr<normalOvr) {normalOvr=ovr;normal=b;}
         }
-        // The user requested Impact first, then two ordinary cards.
-        if(selectedIndex==0) return impact;
-        return normal;
+        // The recording selects two ordinary cards, then the green Impact card.
+        if(selectedIndex<2) return normal;
+        return impact;
     }
     /** Returns a high-confidence toggle rectangle next to the OCR label. */
     private Rect teamExclusionSwitch(Bitmap image,Rect label,int w,int h) {
@@ -696,15 +734,15 @@ final class AutoPilot {
         String normalized=text.toLowerCase(Locale.ROOT);
         if(normalized.contains("impact") || normalized.contains("임팩트")) return true;
         int cx=textBox.centerX(), cy=textBox.centerY();
-        int left=Math.max(0,cx-(int)(w*.035)), right=Math.min(w,cx+(int)(w*.055));
-        int top=Math.max(0,cy-(int)(h*.14)), bottom=Math.min(h,cy+(int)(h*.025));
+        int left=Math.max(0,cx-(int)(w*.015)), right=Math.min(w,cx+(int)(w*.045));
+        int top=Math.max(0,cy+(int)(h*.01)), bottom=Math.min(h,cy+(int)(h*.09));
         int green=0,total=0;
         for(int y=top;y<bottom;y+=3) for(int x=left;x<right;x+=3) {
             int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
             if(g>90 && g>r*1.22 && g>b*1.08) green++;
             total++;
         }
-        return total>0 && green/(float)total>.18f;
+        return total>0 && green/(float)total>.07f;
     }
     private Rect greenCard(Bitmap im) {
         int w=im.getWidth(),h=im.getHeight(),count=0;long xsum=0,ysum=0;
