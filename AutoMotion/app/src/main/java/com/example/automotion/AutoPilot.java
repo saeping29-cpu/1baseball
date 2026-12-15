@@ -281,13 +281,14 @@ final class AutoPilot {
             }
             return tap(lines,"선택","임팩트 카드 선택 확인",w,h);
         }
-        if (s.contains("상세 정보") && s.contains("선수 관리") && s.contains("교체")) {
-            return tapAt(lines,"교체","임팩트 카드 교체 메뉴",w,h,.86f,.925f);
+        if (compactText.contains("변경사항을저장")) {
+            // Save dialog: reference (851,578). Batter save must not end pitcher work.
+            if(lineupSwapStep==5) lineupSwapStep=6;
+            return gamePoint("라인업 변경 사항 저장 확인",w,h,.60f,.627f);
         }
-        if (s.contains("변경 사항을 저장")) {
-            swapDone=true;
-            lineupSwapStep=0;
-            return tap(lines,"확인","라인업 저장",w,h);
+        if (compactText.contains("상세정보") && compactText.contains("선수관리") && compactText.contains("교체")
+            && (lineupSwapStep==1 || lineupSwapStep==4)) {
+            return gamePoint("선택한 임팩트 선수 교체 열기",w,h,.853f,.903f);
         }
         if ((compactText.contains("선수교체") || compactText.contains("교체할선수")) && (compactText.contains("보관선수")
             || compactText.contains("후보") || compactText.contains("교체할선수"))) {
@@ -307,7 +308,7 @@ final class AutoPilot {
                     && b.centerY()>h*.068f && b.centerY()<h*.18f && OVR.matcher(line.getText()).find()) selected=true;
             }
             if(selected) {
-                reserveCardChosen=false;
+                reserveCardChosen=true;
                 return gamePoint("선택한 보관 선수로 교체",w,h,.50f,.906f);
             }
             // First reserve card: reference 398,575 in 1536x922 screenshot.
@@ -333,56 +334,48 @@ final class AutoPilot {
         }
         if (s.contains("구매") && s.contains("확인"))
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
-        if (s.contains("라인업") || (s.contains("타자") && s.contains("투수"))) {
-            if(lineupSwapStep==2 && s.contains("투수")) {
+        if (compactText.contains("라인업") && compactText.contains("타자") && compactText.contains("투수")
+            && !compactText.contains("퀵메뉴")) {
+            if(reserveCardChosen && (lineupSwapStep==1 || lineupSwapStep==4)) {
+                reserveCardChosen=false;
+                lineupSwapStep=lineupSwapStep==1?2:5;
+            }
+            if(lineupSwapStep==2) {
                 lineupSwapStep=3;
-                return tap(lines,"투수","투수 라인업으로 전환",w,h);
+                return gamePoint("타자 교체 완료 · 투수 탭",w,h,.375f,.086f);
             }
-            if(lineupSwapStep==5 && s.contains("교체")) {
-                lineupSwapStep=6;
-                return tapAt(lines,"교체","타자·투수 선택 후 교체 진행",w,h,.86f,.925f);
+            if(lineupSwapStep==5 || lineupSwapStep==6) {
+                // Navigate via club management, not the home menu.
+                lineupSwapStep=5;
+                return gamePoint("투수 교체 완료 · 구단 관리",w,h,.90f,.965f);
             }
-            Rect lineupX=closeMark(lines,w,h);
-            if(lineupX!=null) {
-                if(lineupSwapStep==1) lineupSwapStep=2;
-                else if(lineupSwapStep==4) lineupSwapStep=5;
-                return new Decision(lineupSwapStep==5?"투수 라인업 X 닫기":"타자 라인업 X 닫기",lineupX,false,false,false);
-            }
-        }
-        if (s.contains("자동 교체") && s.contains("타순 변경")) {
-            String wanted = lineupSwapStep >= 3 ? LINEUP_PITCHER : LINEUP_IMPACT;
+            String wanted=lineupSwapStep>=3?LINEUP_PITCHER:LINEUP_IMPACT;
             Rect named=playerNamed(lines,w,h,wanted);
-            if(named==null) return wait(wanted+" 라인업 카드 이름 재확인");
+            if(named==null) return wait(wanted+" 라인업 카드 확인 대기");
             if(lineupSwapStep==0) lineupSwapStep=1;
             else if(lineupSwapStep==3) lineupSwapStep=4;
-            return new Decision(wanted+" 라인업 카드 선택",named,false,false,false);
+            int x=named.centerX(),y=Math.max(0,named.centerY()-Math.round(h*.040f));
+            return new Decision(wanted+" 라인업 카드 중앙 선택",new Rect(x,y,x+1,y+1),false,false,false);
+        }
+        if ((lineupSwapStep==5 || lineupSwapStep==6) && compactText.contains("구단관리")
+            && compactText.contains("조합") && !compactText.contains("퀵메뉴")) {
+            swapDone=true; lineupSwapStep=7;
+            return tapAt(lines,"조합","구단 관리 · 조합 열기",w,h,.675f,.78f);
         }
         if (s.contains("조합 확률") && s.contains("조합하기")) {
             if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
-            if(!teamExclusionVerified) {
-                Text.Line exclusion=null;
-                for(Text.Line line:lines) {
-                    String t=line.getText().replace(" ","").replace("\u3000","");
-                    if(t.contains("선호구단제외")) { exclusion=line; break; }
-                }
-                if(exclusion==null) return wait("조합 화면의 선호 구단 제외 스위치 확인 대기");
-                Rect toggle=teamExclusionSwitch(image,exclusion.getBoundingBox(),w,h);
-                if(toggle==null) return wait("선호 구단 제외 스위치 상태 판독 재시도");
+            {
+                // Fixed switch bounds from the reference: x478..514, y528..550.
+                Rect toggle=new Rect(gameX(w,h,.150f),Math.round(h*.572f),
+                    gameX(w,h,.195f),Math.round(h*.597f));
                 int state=teamExclusionSwitchState(image,toggle);
-                if(state<0) return wait("선호 구단 제외 상태 불명확 · 재확인");
-                if(teamExclusionTapPending) {
-                    teamExclusionTapPending=false;
-                    if(state==0) {
-                        teamExclusionVerified=true;
-                    } else {
-                        return new Decision("선호 구단 제외 끄기 재시도",toggle,false,false,false);
-                    }
-                }
+                if(state<0) return wait("선호 구단 제외 스위치 상태 재확인");
                 if(state==1) {
-                    teamExclusionTapPending=true;
-                    return new Decision("선호 구단 제외 끄기",toggle,false,false,false);
+                    teamExclusionVerified=false;
+                    return gamePoint("선호 구단 제외 OFF",w,h,.172f,.584f);
                 }
                 teamExclusionVerified=true;
+                teamExclusionTapPending=false;
             }
             comboStarted=true;
             int selected=selectedComboCards(image,lines,w,h);
@@ -463,6 +456,7 @@ final class AutoPilot {
         // Quick navigation must outrank generic close and scout handlers.
         if (compactText.contains("퀵메뉴")) {
             if(stage==10) return tapFirst(lines,new String[]{"구단 관리","계정"},"구단 관리 · 계정 이동",w,h);
+            if(scoutDone && !swapDone && lineupSwapStep>=5) return tap(lines,"구단 관리","구단 관리 이동",w,h);
             if(scoutDone && !swapDone) return tap(lines,"라인업","라인업 교체 메뉴 열기",w,h);
             if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 · 조합 열기",w,h,.683f,.605f);
             if(scoutDone) return wait("스카우트 완료 · 홈 이동 금지");
@@ -472,8 +466,6 @@ final class AutoPilot {
             return gamePoint("스카우트 완료 · 상단 퀵 메뉴",w,h,.56f,.0325f);
         Rect close=closeMark(lines,w,h);
         if(close!=null) {
-            if(lineupSwapStep==1) lineupSwapStep=2;
-            else if(lineupSwapStep==4) lineupSwapStep=5;
             return new Decision("닫기 X",close,false,false,false);
         }
         boolean premiumScoutText=s.replace(" ","").contains("프리미엄스카우트") || s.contains("premium scout");
