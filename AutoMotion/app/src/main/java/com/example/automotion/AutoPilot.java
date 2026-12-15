@@ -88,7 +88,7 @@ final class AutoPilot {
         for (Text.TextBlock block : result.getTextBlocks()) for (Text.Line line : block.getLines()) {
             Rect box=line.getBoundingBox();
             // Accessibility overlay is captured too. Never interpret our own status as game text.
-            if (box != null && w > h && box.centerX() > w * .78 && box.centerY() < h * .18) continue;
+            if (box != null && w > h && box.centerX() > w * .78 && box.centerY() < h * .18 && !line.getText().trim().toLowerCase(Locale.ROOT).matches("(스킵(하기)?|skip|건너뛰기)[>»›]*")) continue;
             String own=line.getText();
             if (own.contains("네트워크/로딩 대기") || own.contains("자동 진행 중지")
                 || own.contains("화면 판단 시작")) continue;
@@ -97,6 +97,25 @@ final class AutoPilot {
         String s = body.toString().toLowerCase(Locale.ROOT);
         if (s.contains("networking") || s.contains("loading") || s.contains("로딩") || s.contains("네트워크"))
             return wait("네트워크/로딩 대기");
+        // Prioritize actual skip button over team and attendance rules.
+        for (Text.Line line : lines) {
+            Rect box=line.getBoundingBox();
+            String t=line.getText().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+            if (box!=null && t.matches("(스킵(하기)?|skip|건너뛰기)[>»›]*")) {
+                introductionSkipped=true;
+                return new Decision("스킵 버튼 우선 터치",box,false,false,false);
+            }
+            for (Text.Element element : line.getElements()) {
+                String e=element.getText().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+                Rect eb=element.getBoundingBox();
+                if (eb!=null && e.matches("(스킵|skip|건너뛰기)[>»›]*")) {
+                    introductionSkipped=true;
+                    return new Decision("스킵 버튼 우선 터치",eb,false,false,false);
+                }
+            }
+        }
+        if (s.replaceAll("\\s+", "").contains("스킵") || s.contains("skip"))
+            return wait("스킵 버튼 위치 재탐색");
         String label = s.replaceAll("[0-9\\s]", "");
         if (label.equals(previous)) sameScreen++; else { previous=label; sameScreen=0; unknownFrames=0; }
         if (sameScreen > 25) { sameScreen=0; return wait("같은 화면 재확인 중"); }
@@ -198,14 +217,6 @@ final class AutoPilot {
                 return tapAt(lines,"선택","선수 카드 선택",w,h,.62f,.96f);
             }
             return wait("선수 선택 후 다음 단계 대기");
-        }
-        if (s.contains("튜토리얼") && s.contains("스킵") && stage < 10) {
-            introductionSkipped=true;
-            return point("튜토리얼 건너뛰기 확인",w,h,.61f,.67f);
-        }
-        if (s.contains("스킵") && stage < 10) {
-            introductionSkipped=true;
-            return tap(lines,"스킵","튜토리얼 건너뛰기",w,h);
         }
         String compact=s.replace(" ","");
         if (compact.contains("출석체크") || (s.contains("출석")
