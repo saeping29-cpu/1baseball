@@ -107,6 +107,9 @@ final class AutoPilot {
         }
         String s = body.toString().toLowerCase(Locale.ROOT);
         String compactText=s.replaceAll("\\s+","");
+        // Lineup help overlay: close only the visible top-right cross.
+        if(compactText.contains("라인업") && lineupHelpCloseVisible(image,w,h))
+            return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
         if(compactText.contains("새로운출석시작"))
             return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
         if((compactText.contains("선택한카드변경") || compactText.contains("변경을원할시"))
@@ -306,30 +309,23 @@ final class AutoPilot {
         }
         if ((compactText.contains("선수교체") || compactText.contains("교체할선수")) && (compactText.contains("보관선수")
             || compactText.contains("후보") || compactText.contains("교체할선수"))) {
-            // The currently equipped Impact card is above; select the reserve card below.
-            // Confirm the right-hand preview is populated before pressing the bottom button.
             boolean selected=false;
-            for (Text.Line line:lines) {
-                Rect b=line.getBoundingBox();
-                if(b==null || b.centerX()<gameX(w,h,.63f) || b.centerX()>gameX(w,h,.77f)
-                    || b.centerY()<h*.302f || b.centerY()>h*.35f) continue;
-                if(line.getText().trim().matches("[0-9]+")) selected=true;
-            }
-            // A visible OVR on the right preview also confirms selection.
             for(Text.Line line:lines) {
-                Rect b=line.getBoundingBox();
-                if(b!=null && b.centerX()>gameX(w,h,.625f) && b.centerX()<gameX(w,h,.765f)
-                    && b.centerY()>h*.068f && b.centerY()<h*.18f && OVR.matcher(line.getText()).find()) selected=true;
+                Rect box=line.getBoundingBox();
+                if(box==null)continue;
+                if(box.centerX()>gameX(w,h,.625f) && box.centerX()<gameX(w,h,.765f)
+                    && ((box.centerY()>h*.302f && box.centerY()<h*.35f && line.getText().trim().matches("[0-9]+"))
+                    || (box.centerY()>h*.068f && box.centerY()<h*.18f && OVR.matcher(line.getText()).find()))) selected=true;
             }
-            if(selected) {
+            if(selected || replacementPreviewColored(image,w,h)) {
                 reserveCardChosen=true;
-                return gamePoint("선택한 보관 선수로 교체",w,h,.50f,.906f);
+                return gamePoint("보관 선수 선택 확인 · 교체",w,h,.50f,.906f);
             }
-            // First reserve card: reference 398,575 in 1536x922 screenshot.
-            int cx=gameX(w,h,.054f), cy=Math.round(h*.624f);
+            // The two reserve cards in the reference are centered at (398,575), (490,575).
+            int cx=gameX(w,h,.054f),cy=Math.round(h*.624f);
             if(impactGreenPixels(image,w,h,cx,cy)>=80) {
                 int second=gameX(w,h,.166f);
-                if(impactGreenPixels(image,w,h,second,cy)>=80) return stop("일반 보관 카드 확인 필요");
+                if(impactGreenPixels(image,w,h,second,cy)>=80)return wait("일반 보관 선수 재확인");
                 return gamePoint("두 번째 보관 선수 카드 중앙 선택",w,h,.166f,.624f);
             }
             return gamePoint("첫 번째 보관 선수 카드 중앙 선택",w,h,.054f,.624f);
@@ -368,7 +364,7 @@ final class AutoPilot {
             if(named==null) return wait(wanted+" 라인업 카드 확인 대기");
             if(lineupSwapStep==0) lineupSwapStep=1;
             else if(lineupSwapStep==3) lineupSwapStep=4;
-            int x=named.centerX(),y=Math.max(0,named.centerY()-Math.round(h*.040f));
+            int x=gameX(w,h,lineupSwapStep==4?.695f:.568f),y=Math.round(h*(lineupSwapStep==4?.465f:.36f));
             return new Decision(wanted+" 라인업 카드 중앙 선택",new Rect(x,y,x+1,y+1),false,false,false);
         }
         if ((lineupSwapStep==5 || lineupSwapStep==6) && compactText.contains("구단관리")
@@ -396,7 +392,7 @@ final class AutoPilot {
             if(selected<comboExpected) return wait("조합 선택 반영 대기");
             if(selected>=3 && !protectionTicketChosen && !protectionSlotOpened) {
                 protectionSlotOpened=true;
-                return point("추가 효과 보호권 슬롯 열기",w,h,.605f,.465f);
+                return gamePoint("추가 효과 보호권 슬롯 열기",w,h,.698f,.460f);
             }
             if(selected>=3 && !protectionTicketChosen)
                 return wait("보호권 적용 확인 대기");
@@ -689,6 +685,36 @@ final class AutoPilot {
             total++;if(b>100 && b>g*1.4f && r>g*1.15f)purple++;
         }
         return total>0 && purple*4>=total;
+    }
+    private boolean lineupHelpCloseVisible(Bitmap image,int w,int h) {
+        int cx=gameX(w,h,.958f),cy=Math.round(h*.045f),radius=Math.max(5,Math.round(h*.014f));
+        int a=0,b=0,n=0,off=0;
+        for(int i=-radius;i<=radius;i++) {
+            if(Math.abs(i)<radius/3)continue;
+            boolean aa=false,bb=false;
+            for(int d=-2;d<=2;d++) {
+                aa|=whitePixel(image,cx+i,cy+i+d);
+                bb|=whitePixel(image,cx+i,cy-i+d);
+            }
+            if(aa)a++;if(bb)b++;if(whitePixel(image,cx+i,cy))off++;n++;
+        }
+        return n>0 && a*100>=n*55 && b*100>=n*55 && off*100<n*65;
+    }
+    private boolean whitePixel(Bitmap image,int x,int y) {
+        if(x<0||x>=image.getWidth()||y<0||y>=image.getHeight())return false;
+        int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+        return Math.min(r,Math.min(g,b))>=185 && Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))<=45;
+    }
+    private boolean replacementPreviewColored(Bitmap image,int w,int h) {
+        int cx=gameX(w,h,.697f),cy=Math.round(h*.17f),n=0,colored=0;
+        for(int y=cy-Math.round(h*.06f);y<=cy+Math.round(h*.06f);y+=3)
+            for(int x=cx-Math.round(h*.04f);x<=cx+Math.round(h*.04f);x+=3) {
+                if(x<0||x>=w||y<0||y>=h)continue;
+                int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                if(Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))>35)colored++;
+                n++;
+            }
+        return n>0 && colored*12>=n;
     }
     private int gameX(int w,int h,float x) {
         float viewport=Math.min(w,h*(830f/922f));
