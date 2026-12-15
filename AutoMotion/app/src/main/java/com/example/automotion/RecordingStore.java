@@ -2,6 +2,7 @@ package com.example.automotion;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -49,7 +50,7 @@ final class RecordingStore {
                 JSONObject item = all.getJSONObject(i);
                 entries.add(new Entry(item.getLong("id"), item.getString("name"), item.getJSONArray("steps").length()));
             }
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return entries;
     }
 
@@ -60,7 +61,7 @@ final class RecordingStore {
             String name = "녹화 " + new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date(id));
             all.put(new JSONObject().put("id", id).put("name", name).put("steps", new JSONArray()));
             return prefs(context).edit().putString(SESSIONS, all.toString()).commit() ? id : -1;
-        } catch (JSONException e) { return -1; }
+        } catch (JSONException e) { Log.e("RecordingStore", "녹화 생성 실패", e); return -1; }
     }
 
     static synchronized JSONArray steps(Context context, long id) {
@@ -70,7 +71,7 @@ final class RecordingStore {
                 JSONObject item = all.getJSONObject(i);
                 if (item.getLong("id") == id) return item.getJSONArray("steps");
             }
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return new JSONArray();
     }
 
@@ -82,7 +83,7 @@ final class RecordingStore {
                 if(item.getLong("id")==id)
                     return new int[]{item.optInt("screenWidth",0),item.optInt("screenHeight",0)};
             }
-        } catch(JSONException ignored) { }
+        } catch(JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return new int[]{0,0};
     }
 
@@ -98,7 +99,7 @@ final class RecordingStore {
                     .put("screenHeight",item.optInt("screenHeight",0))
                     .put("steps", item.getJSONArray("steps")).toString(2);
             }
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return null;
     }
 
@@ -126,7 +127,7 @@ final class RecordingStore {
                 .put("screenWidth",imported.optInt("screenWidth",0))
                 .put("screenHeight",imported.optInt("screenHeight",0)).put("steps", steps));
             return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
-        } catch (JSONException e) { return false; }
+        } catch (JSONException e) { Log.e("RecordingStore", "녹화 저장 실패", e); return false; }
     }
 
     static synchronized List<String> stepLabels(Context context, long id) {
@@ -146,7 +147,7 @@ final class RecordingStore {
                     + Math.round(a.getDouble(0)) + "," + Math.round(a.getDouble(1)) + ") · "
                     + step.getLong("duration") + "ms");
             }
-        } catch (JSONException ignored) { labels.clear(); }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "동작 목록 읽기 실패", ignored); labels.clear(); }
         return labels;
     }
 
@@ -172,7 +173,7 @@ final class RecordingStore {
                 all.put(backup);
                 return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
             }
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return false;
     }
 
@@ -191,7 +192,7 @@ final class RecordingStore {
                     return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
                 }
             }
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return false;
     }
 
@@ -204,7 +205,7 @@ final class RecordingStore {
                     return prefs(context).edit().putString(SESSIONS, all.toString()).commit();
                 }
             }
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { Log.e("RecordingStore", "녹화 JSON 처리 실패", ignored); }
         return false;
     }
 }

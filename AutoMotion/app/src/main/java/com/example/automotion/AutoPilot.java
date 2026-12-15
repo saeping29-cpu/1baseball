@@ -29,6 +29,9 @@ final class AutoPilot {
         }
     }
     private static final Pattern OVR = Pattern.compile("(?<!\\d)([5-9]\\d)(?!\\d)");
+    private final com.google.mlkit.vision.text.TextRecognizer reader =
+        TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
+    void close() { reader.close(); }
     private int stage = 0;
     private int sameScreen = 0;
     private String previous = "";
@@ -77,13 +80,10 @@ final class AutoPilot {
     };
 
     void inspect(Bitmap image, Callback callback) {
-        com.google.mlkit.vision.text.TextRecognizer reader =
-            TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
         reader.process(InputImage.fromBitmap(image, 0)).addOnSuccessListener(result -> {
-            try { callback.onDecision(decide(image, result)); }
-            finally { reader.close(); }
+            callback.onDecision(decide(image, result));
         }).addOnFailureListener(e -> {
-            reader.close(); callback.onDecision(wait("화면 글자 인식 재시도"));
+            callback.onDecision(wait("화면 글자 인식 재시도"));
         });
     }
     private Decision decide(Bitmap image, Text result) {
@@ -507,7 +507,7 @@ final class AutoPilot {
         for (int i=lines.size()-1;i>=0;i--) {
             Text.Line line=lines.get(i); Rect b=line.getBoundingBox();
             String normalized=line.getText().replace(" ","").replace("|", "l");
-            if (b!=null && normalized.contains(keyword))
+            if (b!=null && normalized.contains(keyword.replace(" ","")))
                 return new Decision(message,b,false,false,false);
         }
         // Korean game buttons are often rendered as images and omitted by OCR. These
@@ -531,7 +531,7 @@ final class AutoPilot {
             Text.Line line=lines.get(i); Rect b=line.getBoundingBox();
             if(b==null) continue;
             String normalized=line.getText().replace(" ","").replace("|", "l");
-            for(String key:keywords) if(normalized.contains(key))
+            for(String key:keywords) if(normalized.contains(key.replace(" ","")))
                 return new Decision(message,b,false,false,false);
         }
         return point(message+" · 버튼 위치 보정",w,h,.50f,.885f);

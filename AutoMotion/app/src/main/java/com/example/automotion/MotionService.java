@@ -69,6 +69,7 @@ public class MotionService extends AccessibilityService {
     private int playbackTargetWidth;
     private int playbackTargetHeight;
     private AutoPilot pilot;
+    private final java.util.ArrayDeque<String> pilotHistory = new java.util.ArrayDeque<>();
     private int pilotToken;
     private TextView pilotStatus;
     private int pilotCaptureFailures;
@@ -111,6 +112,7 @@ public class MotionService extends AccessibilityService {
     public void startAutoPilot() {
         stop();
         pilot = new AutoPilot();
+        pilotHistory.clear();
         int token = ++pilotToken;
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
@@ -147,7 +149,11 @@ public class MotionService extends AccessibilityService {
                 if(active==null || token!=pilotToken) { copy.recycle(); return; }
                 active.inspect(copy, decision -> {
                     if(token!=pilotToken || pilot!=active) { copy.recycle(); return; }
-                    pilotStatus.setText(decision.message);
+                    pilotHistory.addLast(decision.message);
+                    while(pilotHistory.size()>5) pilotHistory.removeFirst();
+                    StringBuilder recent=new StringBuilder();
+                    for(String line:pilotHistory) recent.append(line).append('\n');
+                    pilotStatus.setText(recent.toString().trim());
                     if(decision.stop) { copy.recycle(); pilotPause(decision.message); return; }
                     if(decision.wait) {copy.recycle();handler.postDelayed(() -> scanPilot(token),450);return;}
                     if(decision.resetText) {
@@ -255,6 +261,7 @@ public class MotionService extends AccessibilityService {
         return false;
     }
     private void pilotPause(String message) {
+        if(pilot!=null) pilot.close();
         pilot=null;++pilotToken;
         if(pilotStatus!=null)pilotStatus.setText(message+" · 자동 진행 중지");
     }
@@ -361,12 +368,7 @@ public class MotionService extends AccessibilityService {
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (!reviewMode || !playing || foundWantedCard || event == null) return;
-        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-            || event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            int token = runToken;
-            if (!pollInFlight && !reviewPending) handler.post(() -> attempt(reviewIndexForWatch(), playbackRound, playbackTimes, token));
-        }
+        // Playback owns its schedule. Screen changes must not dispatch a second step.
     }
     @Override public void onInterrupt() { stop(); }
     @Override public void onDestroy() { stop(); instance = null; super.onDestroy(); }
@@ -478,8 +480,8 @@ public class MotionService extends AccessibilityService {
             playbackSourceHeight = Math.max(playbackSourceHeight, Math.round(point.y) + 1);
         }
         // Recorded coordinates may not touch the display edges. Use the known tablet capture size when available.
-        playbackSourceWidth = Math.max(playbackSourceWidth, 1920);
-        playbackSourceHeight = Math.max(playbackSourceHeight, 1152);
+        if(recordedSize[0]<=0) playbackSourceWidth=Math.max(playbackSourceWidth,1920);
+        if(recordedSize[1]<=0) playbackSourceHeight=Math.max(playbackSourceHeight,1152);
         playbackStrokes.addAll(selected);
         reviewAt = firstResetStep;
         reviewMode = watchCards;
@@ -786,7 +788,7 @@ public class MotionService extends AccessibilityService {
         previewing = false;
     }
 
-    public void stop() { pilot = null; ++pilotToken; pilotStatus = null; swapping = false; ++swapToken; swapStatus = null; recording = false; previewing = false; replacing = false; replaceId = -1; replaceIndex = -1; recordPanel = null; recordStatus = null; playing = false; reviewPending = false; reviewAt = -1; approvedRound = -1; reviewMode = false; liveCardStatus = null; pollInFlight = false; playbackStrokes.clear(); ++reviewSearchToken; ++runToken; removeOverlay(); }
+    public void stop() { if(pilot!=null) pilot.close(); pilot = null; ++pilotToken; pilotStatus = null; swapping = false; ++swapToken; swapStatus = null; recording = false; previewing = false; replacing = false; replaceId = -1; replaceIndex = -1; recordPanel = null; recordStatus = null; playing = false; reviewPending = false; reviewAt = -1; approvedRound = -1; reviewMode = false; liveCardStatus = null; pollInFlight = false; playbackStrokes.clear(); ++reviewSearchToken; ++runToken; removeOverlay(); }
     public boolean deleteRecording(long id) {
         stop();
         if (recordingId == id) { recordingId = -1; strokes.clear(); }
