@@ -63,6 +63,8 @@ final class AutoPilot {
     private boolean comboAwaitingResult;
     private boolean protectionDeselected;
     private boolean protectionTicketChosen;
+    private boolean impactProtectionFinished;
+    private boolean impactProtectionConfirmSent;
     private boolean protectionSlotOpened;
     private boolean comboStarted;
     private boolean teamExclusionVerified;
@@ -119,6 +121,23 @@ final class AutoPilot {
             || compactText.contains("보관선수") || compactText.contains("추가효과")))
             || (compactText.contains("조합") && compactText.contains("보관선수")
                 && compactText.contains("선호구단제외"));
+        // Handle the protection dialog before generic confirmations or result OCR.
+        if(compactText.contains("보호아이템선택")) {
+            if(impactProtectionFinished)
+                return gamePoint("이미 처리한 보호권 창 닫기",w,h,.728f,.226f);
+            if(impactProtectionConfirmSent)
+                return wait("임팩트 보호권 확인 반영 대기");
+            if(!protectionTicketChosen) {
+                protectionTicketChosen=true;
+                return gamePoint("가운데 임팩트 등급 보호권 선택",w,h,.50f,.321f);
+            }
+            impactProtectionConfirmSent=true;
+            return gamePoint("임팩트 보호권 확인",w,h,.50f,.760f);
+        }
+        if(comboScreen && impactProtectionConfirmSent) {
+            impactProtectionFinished=true;
+            impactProtectionConfirmSent=false;
+        }
         // Lineup help overlay: close only the visible top-right cross.
         if(compactText.contains("라인업") && lineupHelpCloseVisible(image,w,h))
             return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
@@ -273,6 +292,7 @@ final class AutoPilot {
             comboReserveBeforeScroll=null; comboScrollAttempts=0; comboStableBottomChecks=0;comboObservedScroll=false;
             teamExclusionVerified=false; teamExclusionTapPending=false;
             protectionTicketChosen=false;
+            impactProtectionFinished=false; impactProtectionConfirmSent=false;
             protectionSlotOpened=false;
             lineupSwapStep=0;
             attendanceSkipped=false; attendanceClaimed=false; attendanceRewardOpened=false; attendanceCloseAttempts=0;
@@ -392,15 +412,6 @@ final class AutoPilot {
             && (lineupSwapStep==1 || lineupSwapStep==4)) {
             return gamePoint("선택한 임팩트 선수 교체 열기",w,h,.853f,.903f);
         }
-        if (s.contains("보호 아이템 선택") || (s.contains("보호권") && s.contains("확인"))) {
-            if(!protectionTicketChosen) {
-                Rect ticket=playerNamed(lines,w,h,"보호권");
-                if(ticket==null) return wait("보호권 목록 확인 후 선택");
-                protectionTicketChosen=true;
-                return new Decision("보호권 선택",ticket,false,false,false);
-            }
-            return tapAt(lines,"확인","보호권 선택 확인",w,h,.50f,.78f);
-        }
         if (s.contains("구매") && s.contains("확인"))
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
         if ((lineupSwapStep==5 || lineupSwapStep==6) && compactText.contains("구단관리")
@@ -426,23 +437,18 @@ final class AutoPilot {
             comboStarted=true;
             int selected=selectedComboCards(image,lines,w,h);
             if(selected<comboExpected) return wait("조합 선택 반영 대기");
-            if(selected>=3 && !protectionTicketChosen && !protectionSlotOpened) {
+            if(selected>=3 && !impactProtectionFinished && !protectionSlotOpened) {
                 protectionSlotOpened=true;
                 return gamePoint("추가 효과 보호권 슬롯 열기",w,h,.698f,.460f);
             }
-            if(selected>=3 && !protectionTicketChosen)
-                return wait("보호권 적용 확인 대기");
+            if(selected>=3 && !impactProtectionFinished)
+                return wait("임팩트 보호권 처리 대기");
             if(selected>=3) {
                 comboExpected=0;comboPositions.clear();
                 comboAwaitingResult=true;
                 return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
             }
-            if(selected<2 && impactGreenPixels(image,w,h,
-                gameX(w,h,selected==0?.058f:.167f),(int)(h*.678f))>=80)
-                return stop("일반 카드 위치에 임팩트 확인 · 재료 보호를 위해 중지");
-            Rect card=selected<2
-                ? new Rect(gameX(w,h,selected==0?.058f:.167f),(int)(h*.68f),gameX(w,h,selected==0?.058f:.167f)+1,(int)(h*.68f)+1)
-                : nextComboCard(image,lines,w,h,selected);
+            Rect card=nextComboCard(image,lines,w,h,selected);
             if(card==null) {
                 if(selected==2) {
                     int[] now=reserveFingerprint(image,w,h);
@@ -862,40 +868,53 @@ final class AutoPilot {
         return visible>0 ? visible : count;
     }
     private Rect nextComboCard(Bitmap image,List<Text.Line> lines,int w,int h,int selectedIndex) {
-        Rect normal=null,impact=null;int normalOvr=100,impactOvr=100;
-        // Scan every visible reserve tile, not just the two tutorial Impact names.
-        if(selectedIndex==2) {
-            int bestGreen=0; Rect best=null;
-            for(int row=0;row<2;row++) for(int col=0;col<(row==0?9:5);col++) {
-                float gx=.058f+col*.109f, gy=row==0?.678f:.819f;
-                int cx=gameX(w,h,gx),cy=(int)(h*gy);
-                // Impact has a broad lime-green textured background. Sample the
-                // entire visible card face; tiny neon position badges occur on
-                // ordinary cards and are too small to pass this area threshold.
-                int green=impactGreenPixels(image,w,h,cx,cy);
-                Rect slot=new Rect(cx,cy,cx+1,cy+1);
-                if(green>bestGreen && green>=80 && !comboPositions.contains(cardPosition(slot,w,h))) {
-                    bestGreen=green;best=slot;
-                }
+        Rect best=null;int lowest=100;
+        for(int row=0;row<2;row++) for(int col=0;col<9;col++) {
+            float gx=.057f+col*.1105f,gy=row==0?.678f:.819f;
+            int cx=gameX(w,h,gx),cy=Math.round(h*gy);
+            Rect slot=new Rect(cx,cy,cx+1,cy+1);
+            if(comboPositions.contains(cardPosition(slot,w,h)))continue;
+            int ovr=100;
+            for(Text.Line line:lines) {
+                Rect box=line.getBoundingBox();
+                if(box==null || Math.abs(box.centerX()-cx)>h*.048f
+                    || box.centerY()<cy-h*.075f || box.centerY()>cy-h*.015f)continue;
+                Matcher match=OVR.matcher(line.getText());
+                if(match.find())ovr=Math.min(ovr,Integer.parseInt(match.group(1)));
             }
-            if(best!=null)return best;
+            if(ovr==100)continue;
+            int yellow=0;
+            for(int y=cy-10;y<=cy+10;y+=2)for(int x=cx-16;x<=cx+16;x+=2) {
+                if(x<0||x>=w||y<0||y>=h)continue;
+                int p=image.getPixel(x,y),rr=(p>>16)&255,gg=(p>>8)&255,bb=p&255;
+                if(rr>190&&gg>145&&bb<75)yellow++;
+            }
+            if(yellow>=16)continue;
+            int grade=comboTileGrade(image,w,h,cx,cy);
+            if(grade<0 || (selectedIndex<2 && grade!=0) || (selectedIndex==2 && grade!=1))continue;
+            if(ovr<lowest){lowest=ovr;best=slot;}
         }
-        // A player's name alone does not establish the card grade.
-        for(Text.Line line:lines) {
-            Rect b=line.getBoundingBox();
-            if(b==null || b.centerY()<h*.47 || b.centerY()>h*.83
-                || b.centerX()<w*.23 || b.centerX()>w*.77) continue;
-            Matcher match=OVR.matcher(line.getText());if(!match.find())continue;
-            int ovr=Integer.parseInt(match.group(1));
-            if(comboPositions.contains(cardPosition(b,w,h)))continue;
-            if(ovr>=76)continue;
-            boolean isImpact=isImpactCard(image,b,line.getText(),w,h);
-            if(isImpact && ovr<impactOvr) {impactOvr=ovr;impact=b;}
-            if(!isImpact && ovr<normalOvr) {normalOvr=ovr;normal=b;}
+        return best;
+    }
+    // Broad lime background, sampled across both sides of the portrait.
+    // Narrow green team logos and position badges do not qualify.
+    private int comboTileGrade(Bitmap image,int w,int h,int cx,int cy) {
+        int green=0,pink=0,total=0,left=0,right=0;
+        int rx=Math.max(6,Math.round(h*.038f)),ry=Math.max(8,Math.round(h*.052f));
+        for(int y=cy-ry;y<cy+ry;y+=3)for(int x=cx-rx;x<cx+rx;x+=3) {
+            if(x<0||x>=w||y<0||y>=h)continue;
+            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            total++;
+            if(g>100 && g>r*.90f && g>b*1.40f && g-b>40) {
+                green++;if(x<cx)left++;else right++;
+            }
+            if(r>145 && b>95 && r>g*1.40f && b>g*1.20f)pink++;
         }
-        // The recording selects two ordinary cards, then the green Impact card.
-        if(selectedIndex<2) return normal;
-        return impact;
+        if(total==0)return -1;
+        if(green*100>=total*13 && left*100>=total*2 && right*100>=total*2)return 1;
+        if(pink*100>=total*10)return -1;
+        if(green*100>=total*8)return -1;
+        return 0;
     }
     private int impactGreenPixels(Bitmap image,int w,int h,int cx,int cy) {
         int green=0;
