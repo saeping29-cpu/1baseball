@@ -72,6 +72,9 @@ final class AutoPilot {
     private boolean comboStarted;
     private boolean teamExclusionVerified;
     private boolean teamExclusionTapPending;
+    private long comboHelpLastTapAt = -1;
+    private long comboReadyAt = -1;
+    private long exclusionTapAt = -1;
     private boolean attendanceSkipped;
     private boolean attendanceClaimed;
     private boolean attendanceRewardOpened;
@@ -149,6 +152,20 @@ final class AutoPilot {
         if(comboScreen && impactProtectionConfirmSent) {
             impactProtectionFinished=true;
             impactProtectionConfirmSent=false;
+        }
+        // Combination tutorial/guide closes before any switch, card or generic confirmation.
+        // The guide may hide the normal combination labels; its header or known flow is enough.
+        boolean comboGuideContext=comboScreen || headerText(lines,w,h,"조합")
+            || (swapDone && !comboStarted && !comboAwaitingResult && compactText.contains("조합"));
+        if(comboGuideContext && !comboAwaitingResult && stage!=10) {
+            Rect guideX=comboGuideClose(image,lines,w,h);
+            if(guideX!=null) {
+                comboReadyAt=-1;
+                if(comboHelpLastTapAt>=0 && now-comboHelpLastTapAt<800)
+                    return wait("조합 안내 X 닫힘 확인 중");
+                comboHelpLastTapAt=now;
+                return new Decision("조합 안내 X 닫기",guideX,false,false,false);
+            }
         }
         // The replacement title must actually be in the top header, not in a log or a tab.
         boolean replacementScreen=headerText(lines,w,h,"선수교체")
@@ -270,6 +287,7 @@ final class AutoPilot {
             if (isGoodTarget(resultText,ovr)) return stop("목표 임팩트 확인 OVR " + ovr + " · 리세마라 중지 · 계정 보존");
             Rect resultX=closeMark(lines,w,h);
             if(comboAwaitingResult) {
+                if(resultX==null) resultX=comboGuideClose(image,lines,w,h);
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
                 protectionTicketChosen=false; protectionSlotOpened=false;
                 teamExclusionTapPending=false;
@@ -319,6 +337,7 @@ final class AutoPilot {
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
             comboReserveBeforeScroll=null; comboScrollAttempts=0; comboStableBottomChecks=0;comboObservedScroll=false;
             teamExclusionVerified=false; teamExclusionTapPending=false;
+            comboHelpLastTapAt=-1; comboReadyAt=-1; exclusionTapAt=-1;
             protectionTicketChosen=false;
             impactProtectionFinished=false; impactProtectionConfirmSent=false;
             protectionActionAt=0; comboActionAt=0; lineupCardTapAt=0;
@@ -451,19 +470,26 @@ final class AutoPilot {
         if (comboScreen) {
             if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
             if(!teamExclusionVerified) {
-                // Fixed switch bounds from the reference: x478..514, y528..550.
+                // Start the one-second timer only after the normal combination screen is visible.
+                if(comboReadyAt<0) comboReadyAt=now;
+                if(now-comboReadyAt<1000) return wait("조합 안내 닫힌 뒤 1초 대기");
+                // Fixed switch bounds from reference: x478..514, y528..550.
                 Rect toggle=new Rect(gameX(w,h,.150f),Math.round(h*.572f),
                     gameX(w,h,.195f),Math.round(h*.597f));
                 int state=teamExclusionSwitchState(image,toggle);
-                if(state<0) return wait("선호 구단 제외 스위치 상태 재확인");
-                if(state==1) {
-                    if(teamExclusionTapPending && now-comboActionAt<1500)
-                        return wait("선호 구단 제외 OFF 반영 대기");
-                    teamExclusionTapPending=true;comboActionAt=now;
-                    return gamePoint("선호 구단 제외 OFF",w,h,.172f,.584f);
+                if(state==0) {
+                    teamExclusionVerified=true;
+                    teamExclusionTapPending=false;
+                } else if(exclusionTapAt>=0) {
+                    // Never send a second touch, even on stale OCR or a delayed response.
+                    if(now-exclusionTapAt<3000) return wait("선호 구단 제외 OFF 반영 확인 중");
+                    return wait("선호 구단 제외 OFF 미확인 · 재터치 금지 · 수동 OFF 확인 대기");
+                } else if(state==1) {
+                    exclusionTapAt=now;teamExclusionTapPending=true;
+                    return gamePoint("선호 구단 제외 OFF 1회",w,h,.172f,.584f);
+                } else {
+                    return wait("선호 구단 제외 스위치 상태 재확인");
                 }
-                teamExclusionVerified=true;
-                teamExclusionTapPending=false;
             }
             comboStarted=true;
             int selected=selectedComboCards(image,lines,w,h);
@@ -528,6 +554,7 @@ final class AutoPilot {
             }
             Rect resultX=closeMark(lines,w,h);
             if(comboAwaitingResult) {
+                if(resultX==null) resultX=comboGuideClose(image,lines,w,h);
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
                 protectionTicketChosen=false; protectionSlotOpened=false;
                 teamExclusionTapPending=false;
@@ -756,8 +783,10 @@ final class AutoPilot {
         return null;
     }
     private Decision swipeUp(int w,int h,String message) {
-        int x=w/2;
-        return new Decision(message,new Rect(x,(int)(h*.82),x,(int)(h*.27)),false,false,false,true);
+        // Scroll inside the narrow central gray scout-list panel, not its wide background.
+        // Reference 2000x1200: x=730, y=912 -> 360. Existing scout purchase taps unchanged.
+        int x=gameX(w,h,.25f);
+        return new Decision(message,new Rect(x,Math.round(h*.76f),x,Math.round(h*.30f)),false,false,false,true);
     }
     private boolean purpleScoutButton(Bitmap image,int w,int h,float gx,float gy) {
         int cx=gameX(w,h,gx),cy=Math.round(h*gy),purple=0,total=0;
@@ -812,6 +841,19 @@ final class AutoPilot {
                 if(r>150 && r>g*1.8f && r>b*1.5f)red++;
             }
         return red<5;
+    }
+    private Rect comboGuideClose(Bitmap image,List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerX()<gameX(w,h,.88f) || b.centerY()>h*.12f) continue;
+            String t=line.getText().trim().toLowerCase(Locale.ROOT);
+            if(t.equals("x") || t.equals("×") || t.equals("✕") || t.equals("✖")) return b;
+        }
+        if(lineupHelpCloseVisible(image,w,h)) {
+            int x=gameX(w,h,.958f),y=Math.round(h*.045f);
+            return new Rect(x,y,x+1,y+1);
+        }
+        return null;
     }
     private boolean lineupHelpCloseVisible(Bitmap image,int w,int h) {
         int cx=gameX(w,h,.958f),cy=Math.round(h*.045f),radius=Math.max(5,Math.round(h*.014f));
