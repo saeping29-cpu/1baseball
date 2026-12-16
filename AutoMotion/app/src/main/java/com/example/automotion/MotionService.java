@@ -166,7 +166,10 @@ public class MotionService extends AccessibilityService {
                     pilotLastTap=SystemClock.uptimeMillis();
                     if(decision.swipe) {copy.recycle();swipePilot(decision.tap,token);}
                     else {
-                        boolean retryTap=!(decision.message.contains("카드 선택")
+                        // Switch actions are non-idempotent: an unchanged whole-screen
+                        // fingerprint must NEVER cause a second toggle.
+                        boolean retryTap=!(decision.message.contains("선호 구단 제외")
+                            || decision.message.contains("카드 선택")
                             || (decision.message.contains("선택") && !decision.message.contains("확인")));
                         tapPilot(decision.tap,token,copy,retryTap);copy.recycle();
                     }
