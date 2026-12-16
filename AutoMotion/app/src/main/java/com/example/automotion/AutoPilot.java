@@ -113,6 +113,12 @@ final class AutoPilot {
         }
         String s = body.toString().toLowerCase(Locale.ROOT);
         String compactText=s.replaceAll("\\s+","");
+        // A combination screen may mention reset in its help text or OCR noise.
+        // Do not interpret such text as an account-reset dialog.
+        boolean comboScreen=(compactText.contains("조합하기") && (compactText.contains("조합확률")
+            || compactText.contains("보관선수") || compactText.contains("추가효과")))
+            || (compactText.contains("조합") && compactText.contains("보관선수")
+                && compactText.contains("선호구단제외"));
         // Lineup help overlay: close only the visible top-right cross.
         if(compactText.contains("라인업") && lineupHelpCloseVisible(image,w,h))
             return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
@@ -207,7 +213,7 @@ final class AutoPilot {
         if (label.equals(previous)) sameScreen++; else { previous=label; sameScreen=0; unknownFrames=0; }
         if (sameScreen > 25) { sameScreen=0; return wait("같은 화면 재확인 중"); }
         // The result card is the large card in the upper middle of the reveal screen.
-        if (s.contains("공유하기") && s.contains("확인")) {
+        if (!comboScreen && s.contains("공유하기") && s.contains("확인")) {
             String resultText=cardRegionText(lines,w,h);
             matchedNamedTarget=matchesTarget(resultText);
             int ovr = resultOvr(lines, w, h);
@@ -232,23 +238,26 @@ final class AutoPilot {
             stage=10; teamTapped=false;
             return tap(lines, "확인", "OVR " + ovr + " · 결과 확인", w,h);
         }
-        // Destructive reset is allowed only after a low OVR result was observed twice.
-        if (s.contains("com2us probaseball") && s.contains("초기화")) {
-            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
-            if (s.contains("키를 입력")) return new Decision("초기화 문구 입력",null,false,false,true);
-            return tap(lines,"확인","초기화 최종 확인",w,h);
-        }
-        if (s.contains("정말 초기화") || (s.contains("초기화 진행") && s.contains("구매"))) {
-            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
-            return tap(lines,"확인","초기화 경고 확인",w,h);
-        }
-        if (s.contains("google") && s.contains("hive") && s.contains("apple") && !compactText.contains("스카우트")) {
-            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
-            return tap(lines,"계정 초기화","게임 설정 · 계정 초기화",w,h);
-        }
-        if (compactText.contains("게임설정") && !compactText.contains("퀵메뉴") && !compactText.contains("프리미엄스카우트") && !compactText.contains("선수스카우트")) {
-            if (stage < 10) return stop("초기화 전 결과 판정 기록 없음");
-            return tap(lines,"계정","게임 설정 · 계정",w,h);
+        // Only explicit reset dialogs can stop for a missing reset authorization.
+        // Settings/menu words alone are not an account-reset confirmation.
+        if (!comboScreen) {
+            boolean resetEntry=compactText.contains("com2usprobaseball")
+                && compactText.contains("초기화") && (compactText.contains("키를입력") || compactText.contains("확인"));
+            boolean resetWarning=compactText.contains("정말초기화")
+                || (compactText.contains("계정초기화") && compactText.contains("초기화진행")
+                    && compactText.contains("구매") && compactText.contains("확인"));
+            if(resetEntry || resetWarning) {
+                if(stage<10)return stop("초기화 전 결과 판정 기록 없음 · 실제 초기화 팝업");
+                if(resetEntry && compactText.contains("키를입력"))
+                    return new Decision("초기화 문구 입력",null,false,false,true);
+                return tap(lines,"확인",resetEntry?"초기화 최종 확인":"초기화 경고 확인",w,h);
+            }
+            if(stage==10 && s.contains("google") && s.contains("hive") && s.contains("apple")
+                && compactText.contains("계정초기화") && !compactText.contains("스카우트"))
+                return tap(lines,"계정 초기화","게임 설정 · 계정 초기화",w,h);
+            if(stage==10 && compactText.contains("게임설정") && compactText.contains("계정")
+                && !compactText.contains("퀵메뉴") && !compactText.contains("스카우트"))
+                return tap(lines,"계정","게임 설정 · 계정",w,h);
         }
         if (s.contains("team select") || s.contains("구단주가 될 팀을 고르세요")
             || (s.contains("두산 베어스") && s.contains("선수 라인업"))) {
@@ -399,7 +408,7 @@ final class AutoPilot {
             swapDone=true; lineupSwapStep=7;
             return tapAt(lines,"조합","구단 관리 · 조합 열기",w,h,.675f,.78f);
         }
-        if (s.contains("조합 확률") && s.contains("조합하기")) {
+        if (comboScreen) {
             if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
             {
                 // Fixed switch bounds from the reference: x478..514, y528..550.
@@ -461,7 +470,7 @@ final class AutoPilot {
             comboPositions.add(cardPosition(card,w,h));
             return new Decision((selected<2?"일반 카드 ":"임팩트 카드 ")+comboExpected+"/3",card,false,false,false);
         }
-        if (!s.contains("스카우트") && !s.contains("조합 확률")
+        if (!comboScreen && !s.contains("스카우트") && !s.contains("조합 확률")
             && !compactText.contains("선택한카드변경") && hasResultCard(lines,w,h)) {
             String cardText=cardRegionText(lines,w,h);
             matchedNamedTarget=matchesTarget(cardText);
