@@ -116,6 +116,75 @@ final class AutoPilot {
         // Lineup help overlay: close only the visible top-right cross.
         if(compactText.contains("라인업") && lineupHelpCloseVisible(image,w,h))
             return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
+        boolean replacementScreen=compactText.contains("선수교체") && (compactText.contains("보관선수") || compactText.contains("교체할선수") || compactText.contains("세트덱스코어"));
+        boolean lineupScreen=!replacementScreen && compactText.contains("라인업") && compactText.contains("타자") && compactText.contains("투수");
+        if(compactText.contains("변경사항을저장")) {
+            if(lineupSwapStep==5)lineupSwapStep=6;
+            return gamePoint("라인업 변경 사항 저장 확인",w,h,.60f,.627f);
+        }
+        if (replacementScreen
+            && !compactText.contains("교체하시겠습니까") && !compactText.contains("교체를진행")) {
+            long t=android.os.SystemClock.elapsedRealtime();
+            int[] preview=swapFingerprint(image,w,h,.697f,.17f,.045f,.075f);
+            // First issue a real reserve-card tap; never infer selection from unrelated OCR.
+            if(reserveTapSent && reservePreviewBefore!=null
+                && swapDifference(preview,reservePreviewBefore)>14
+                && replacementPreviewColored(image,w,h)) {
+                if(t-replacementActionAt<450)return wait("선수 선택 반영 확인 중");
+                reserveCardChosen=true;
+                replacementActionAt=t;
+                return gamePoint("보관 선수 선택 확인 · 교체 버튼 누르기",w,h,.50f,.906f);
+            }
+            if(reserveCardChosen) {
+                if(t-replacementActionAt<700)return wait("교체 화면 전환 대기");
+                reserveCardChosen=false;
+                reserveTapSent=false;
+            }
+            if(reserveTapSent && t-replacementActionAt<600)return wait("보관 카드 터치 반영 대기");
+            for(int col=0;col<9;col++) {
+                float gx=.054f+col*.111f;
+                int cx=gameX(w,h,gx),cy=Math.round(h*.624f);
+                if(!replacementTilePresent(image,w,h,gx))continue;
+                if(impactGreenPixels(image,w,h,cx,cy)>=80)continue;
+                reservePreviewBefore=preview;
+                reserveTapSent=true;
+                replacementActionAt=t;
+                return gamePoint("보관 선수 카드 실제 터치",w,h,gx,.624f);
+            }
+            return wait("교체 가능한 보관 선수 재탐색");
+        }
+        if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
+            return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
+        }
+        if (lineupScreen && !compactText.contains("퀵메뉴")) {
+            if(compactText.contains("변경사항을저장"))
+                return gamePoint("라인업 저장 확인",w,h,.60f,.627f);
+            boolean pitcher=activePitcherTab(image,w,h);
+            boolean batter=activeBatterTab(image,w,h);
+            if(!pitcher && !batter)return wait("현재 라인업 탭 재확인");
+            float gx=pitcher?.695f:.568f,gy=pitcher?.465f:.36f;
+            String wanted=pitcher?LINEUP_PITCHER:LINEUP_IMPACT;
+            boolean impact=starterImpactVisible(image,w,h,gx,gy);
+            // Resuming automation mid-lineup must recover from the actual active tab.
+            if(!impact) {
+                boolean occupied=replacementLineupTilePresent(image,w,h,gx,gy);
+                if(!occupied)return wait("라인업 카드 표시 재확인");
+                if(++swapStableFrames<2)return wait("일반 선수 교체 상태 재확인");
+                reserveCardChosen=false;reserveTapSent=false;reservePreviewBefore=null;
+                lineupCardBefore=null;swapStableFrames=0;
+                if(!pitcher) {
+                    lineupSwapStep=3;pitcherTabPending=true;
+                    return gamePoint("타자 교체 완료 · 투수 탭으로 이동",w,h,.375f,.086f);
+                }
+                lineupSwapStep=5;pitcherTabPending=false;
+                return gamePoint("투수 교체 완료 · 구단 관리",w,h,.90f,.965f);
+            }
+            swapStableFrames=0;pitcherTabPending=false;
+            lineupSwapStep=pitcher?4:1;
+            if(compactText.contains("상세정보") && compactText.contains("선수관리") && compactText.contains("교체"))
+                return gamePoint("임팩트 선수 교체 메뉴 열기",w,h,.853f,.903f);
+            return gamePoint(wanted+" 임팩트 카드 중앙 터치",w,h,gx,gy);
+        }
         if(compactText.contains("새로운출석시작"))
             return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
         if((compactText.contains("선택한카드변경") || compactText.contains("변경을원할시"))
@@ -236,7 +305,7 @@ final class AutoPilot {
             clubConfirmed=true;
             return point("구단·주력 선수 확인",w,h,.556f,.719f);
         }
-        if (s.contains("선수정보") || (s.contains("파워") && s.contains("정확") && s.contains("선택"))) {
+        if (!replacementScreen && !lineupScreen && !compactText.contains("교체할선수") && (s.contains("선수정보") || (s.contains("파워") && s.contains("정확") && s.contains("선택")))) {
             if (!playerDetailSelected) {
                 playerDetailSelected=true;
                 return tapAt(lines,"선택","선수 카드 선택",w,h,.62f,.96f);
@@ -314,41 +383,6 @@ final class AutoPilot {
             && (lineupSwapStep==1 || lineupSwapStep==4)) {
             return gamePoint("선택한 임팩트 선수 교체 열기",w,h,.853f,.903f);
         }
-        if ((compactText.contains("선수교체") || compactText.contains("교체할선수")) && (compactText.contains("보관선수")
-            || compactText.contains("후보") || compactText.contains("교체할선수"))
-            && !compactText.contains("교체하시겠습니까") && !compactText.contains("교체를진행")) {
-            long t=android.os.SystemClock.elapsedRealtime();
-            int[] preview=swapFingerprint(image,w,h,.697f,.17f,.045f,.075f);
-            // First issue a real reserve-card tap; never infer selection from unrelated OCR.
-            if(reserveTapSent && reservePreviewBefore!=null
-                && swapDifference(preview,reservePreviewBefore)>14
-                && replacementPreviewColored(image,w,h)) {
-                if(t-replacementActionAt<450)return wait("선수 선택 반영 확인 중");
-                reserveCardChosen=true;
-                replacementActionAt=t;
-                return gamePoint("보관 선수 선택 확인 · 교체 버튼 누르기",w,h,.50f,.906f);
-            }
-            if(reserveCardChosen) {
-                if(t-replacementActionAt<700)return wait("교체 화면 전환 대기");
-                reserveCardChosen=false;
-                reserveTapSent=false;
-            }
-            if(reserveTapSent && t-replacementActionAt<600)return wait("보관 카드 터치 반영 대기");
-            for(int col=0;col<9;col++) {
-                float gx=.054f+col*.111f;
-                int cx=gameX(w,h,gx),cy=Math.round(h*.624f);
-                if(!replacementTilePresent(image,w,h,gx))continue;
-                if(impactGreenPixels(image,w,h,cx,cy)>=80)continue;
-                reservePreviewBefore=preview;
-                reserveTapSent=true;
-                replacementActionAt=t;
-                return gamePoint("보관 선수 카드 실제 터치",w,h,gx,.624f);
-            }
-            return wait("교체 가능한 보관 선수 재탐색");
-        }
-        if (s.contains("교체하시겠습니까") || s.contains("교체를 진행")) {
-            return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
-        }
         if (s.contains("보호 아이템 선택") || (s.contains("보호권") && s.contains("확인"))) {
             if(!protectionTicketChosen) {
                 Rect ticket=playerNamed(lines,w,h,"보호권");
@@ -360,50 +394,6 @@ final class AutoPilot {
         }
         if (s.contains("구매") && s.contains("확인"))
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
-        if (compactText.contains("라인업") && compactText.contains("타자") && compactText.contains("투수")
-            && !compactText.contains("퀵메뉴")) {
-            if(reserveCardChosen && (lineupSwapStep==1 || lineupSwapStep==4)) {
-                float gx=lineupSwapStep==4?.695f:.568f,gy=lineupSwapStep==4?.465f:.36f;
-                int[] after=swapFingerprint(image,w,h,gx,gy,.033f,.045f);
-                int green=impactGreenPixels(image,w,h,gameX(w,h,gx),Math.round(h*gy));
-                // Verify the original equipped card changed before advancing the state.
-                if(lineupCardBefore!=null && swapDifference(after,lineupCardBefore)>12 && green<80) {
-                    if(++swapStableFrames<2)return wait("교체된 라인업 카드 재확인");
-                    reserveCardChosen=false;reserveTapSent=false;reservePreviewBefore=null;
-                    lineupCardBefore=null;swapStableFrames=0;
-                    lineupSwapStep=lineupSwapStep==1?2:5;
-                } else {
-                    swapStableFrames=0;
-                    if(android.os.SystemClock.elapsedRealtime()-replacementActionAt<1000)
-                        return wait("교체 실제 반영 대기");
-                    reserveCardChosen=false;reserveTapSent=false;reservePreviewBefore=null;
-                }
-            }
-            if(lineupSwapStep==2) {
-                pitcherTabPending=true;
-                lineupSwapStep=3;
-                return gamePoint("타자 교체 완료 · 투수 탭",w,h,.375f,.086f);
-            }
-            if(lineupSwapStep==3 && pitcherTabPending) {
-                if(!compactText.contains("1선발") && !compactText.contains("마무리") && !compactText.contains("승리조"))
-                    return gamePoint("투수 탭 전환 재시도",w,h,.375f,.086f);
-                pitcherTabPending=false;
-            }
-            if(lineupSwapStep==5 || lineupSwapStep==6) {
-                // Navigate via club management, not the home menu.
-                lineupSwapStep=5;
-                return gamePoint("투수 교체 완료 · 구단 관리",w,h,.90f,.965f);
-            }
-            String wanted=lineupSwapStep>=3?LINEUP_PITCHER:LINEUP_IMPACT;
-            Rect named=playerNamed(lines,w,h,wanted);
-            if(named==null) return wait(wanted+" 라인업 카드 확인 대기");
-            if(lineupSwapStep==0) lineupSwapStep=1;
-            else if(lineupSwapStep==3) lineupSwapStep=4;
-            float gx=lineupSwapStep==4?.695f:.568f,gy=lineupSwapStep==4?.465f:.36f;
-            if(lineupCardBefore==null)lineupCardBefore=swapFingerprint(image,w,h,gx,gy,.033f,.045f);
-            int x=gameX(w,h,gx),y=Math.round(h*gy);
-            return new Decision(wanted+" 라인업 카드 중앙 선택",new Rect(x,y,x+1,y+1),false,false,false);
-        }
         if ((lineupSwapStep==5 || lineupSwapStep==6) && compactText.contains("구단관리")
             && compactText.contains("조합") && !compactText.contains("퀵메뉴")) {
             swapDone=true; lineupSwapStep=7;
@@ -767,6 +757,27 @@ final class AutoPilot {
             if(Math.max(rr,Math.max(gg,bb))>95)n++;
         }
         return n>=10;
+    }
+    private boolean activePitcherTab(Bitmap image,int w,int h) {return blueLineupTab(image,w,h,.375f);}
+    private boolean activeBatterTab(Bitmap image,int w,int h) {return blueLineupTab(image,w,h,.125f);}
+    private boolean blueLineupTab(Bitmap image,int w,int h,float gx) {
+        int[] pixels=swapFingerprint(image,w,h,gx,.086f,.09f,.014f);
+        int blue=0;
+        for(int p:pixels){int r=(p>>16)&255,g=(p>>8)&255,b=p&255;if(b>70&&b>r*1.7f&&b>g*1.18f)blue++;}
+        return blue>=30;
+    }
+    private boolean starterImpactVisible(Bitmap image,int w,int h,float gx,float gy) {
+        int[] pixels=swapFingerprint(image,w,h,gx,gy,.04f,.045f);
+        int green=0;
+        for(int p:pixels){int r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            if(g>90 && g>r*.9f && g>b*1.35f && g-b>30)green++;}
+        return green>=6;
+    }
+    private boolean replacementLineupTilePresent(Bitmap image,int w,int h,float gx,float gy) {
+        int[] pixels=swapFingerprint(image,w,h,gx,gy,.035f,.045f);
+        int dark=0;
+        for(int p:pixels)if(Math.max((p>>16)&255,Math.max((p>>8)&255,p&255))<150)dark++;
+        return dark>=15;
     }
     private boolean replacementPreviewColored(Bitmap image,int w,int h) {
         int cx=gameX(w,h,.697f),cy=Math.round(h*.17f),n=0,colored=0;
