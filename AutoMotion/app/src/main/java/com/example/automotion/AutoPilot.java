@@ -68,6 +68,7 @@ final class AutoPilot {
     private long protectionActionAt;
     private long comboActionAt;
     private long lineupCardTapAt;
+    private long lineupReplaceTapAt = -1;
     private boolean protectionSlotOpened;
     private boolean comboStarted;
     private boolean teamExclusionVerified;
@@ -87,6 +88,7 @@ final class AutoPilot {
     private int comboScrollAttempts;
     private int comboStableBottomChecks;
     private boolean comboObservedScroll;
+    private boolean comboUncertainImpactSeen;
     private boolean matchedNamedTarget;
     private int lineupSwapStep;
     private static final String LINEUP_IMPACT = "오명진";
@@ -176,12 +178,22 @@ final class AutoPilot {
             return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
         // The three blue action buttons are visible even if OCR misses their labels.
         // Prioritize the rightmost Replace button over any reserve or card tap.
-        if(!replacementScreen && lineupScreen && lineupActionPanel(image,w,h)) {
+        // The header can temporarily become a news ticker. Do not require "라인업" OCR
+        // once the selected-player action panel is actually present.
+        Rect lineupReplace=replaceButton(lines,w,h,true);
+        boolean panelLabels=compactText.contains("상세정보") && compactText.contains("선수관리");
+        boolean lineupTabVisible=activeBatterTab(image,w,h)||activePitcherTab(image,w,h);
+        if(!replacementScreen && !comboScreen &&
+            ((lineupReplace!=null && panelLabels) ||
+             (lineupActionPanel(image,w,h) && (lineupScreen || lineupTabVisible || panelLabels)))) {
             if(activePitcherTab(image,w,h)) lineupSwapStep=4;
             else if(activeBatterTab(image,w,h)) lineupSwapStep=1;
             reserveTapSent=false;reserveCardChosen=false;reservePreviewBefore=null;
-            if(now-lineupCardTapAt<350)return wait("선수 메뉴 표시 확인");
-            return gamePoint("선수 선택 메뉴 · 교체 버튼",w,h,.853f,.903f);
+            if(lineupReplaceTapAt>=0 && now-lineupReplaceTapAt<900)
+                return wait("선수 교체 화면 전환 대기");
+            lineupReplaceTapAt=now;
+            return lineupReplace!=null ? new Decision("선택 선수 · 교체 버튼",lineupReplace,false,false,false)
+                : gamePoint("선택 선수 · 우측 교체 버튼",w,h,.853f,.903f);
         }
         if(compactText.contains("변경사항을저장")) {
             if(lineupSwapStep==5)lineupSwapStep=6;
@@ -190,30 +202,31 @@ final class AutoPilot {
         if (replacementScreen
             && !compactText.contains("교체하시겠습니까") && !compactText.contains("교체를진행")) {
             long t=android.os.SystemClock.elapsedRealtime();
+            lineupReplaceTapAt=-1;
             int[] preview=swapFingerprint(image,w,h,.697f,.17f,.045f,.075f);
-            // Do not toggle a selected reserve card while the replacement is pending.
+            // Detect an occupied right-side preview directly, including a user-selected
+            // card and grayscale portraits. A color-only fingerprint can miss those.
+            boolean chosen=selectedReplacementPreview(image,lines,w,h);
+            if(chosen) {
+                if(reserveCardChosen && t-replacementActionAt<1000)
+                    return wait("교체 화면 전환 대기");
+                if(reserveTapSent && !reserveCardChosen && t-replacementActionAt<220)
+                    return wait("선수 선택 반영 대기");
+                reserveCardChosen=true;replacementActionAt=t;
+                Rect replace=replaceButton(lines,w,h,false);
+                return replace!=null ? new Decision("선택 반영 · 교체 버튼",replace,false,false,false)
+                    : gamePoint("선택 반영 · 하단 교체 버튼",w,h,.50f,.906f);
+            }
             if(reserveCardChosen) {
-                if(t-replacementActionAt<1500)return wait("교체 화면 전환 대기");
-                if(replacementPreviewColored(image,w,h)) {
-                    replacementActionAt=t;
-                    return gamePoint("선택 유지 · 교체 버튼 재확인",w,h,.50f,.906f);
-                }
+                if(t-replacementActionAt<1500) return wait("교체 후 화면 전환 대기");
                 reserveCardChosen=false;reserveTapSent=false;
             }
-            if(reserveTapSent && reservePreviewBefore!=null
-                && swapDifference(preview,reservePreviewBefore)>14
-                && replacementPreviewColored(image,w,h)) {
-                if(t-replacementActionAt<400)return wait("선수 선택 반영 확인 중");
-                reserveCardChosen=true;
-                replacementActionAt=t;
-                return gamePoint("보관 선수 선택 확인 · 교체 버튼 누르기",w,h,.50f,.906f);
-            }
-            if(reserveTapSent && t-replacementActionAt<1500)return wait("보관 카드 터치 반영 대기");
+            if(reserveTapSent && t-replacementActionAt<1300)return wait("보관 카드 터치 반영 대기");
             for(int col=0;col<9;col++) {
                 float gx=.054f+col*.111f;
                 int cx=gameX(w,h,gx),cy=Math.round(h*.624f);
                 if(!replacementTilePresent(image,w,h,gx))continue;
-                if(comboTileGrade(image,w,h,cx,cy)!=0)continue;
+                if(comboTileGrade(image,lines,w,h,cx,cy)!=0)continue;
                 reservePreviewBefore=preview;
                 reserveTapSent=true;
                 replacementActionAt=t;
@@ -232,7 +245,9 @@ final class AutoPilot {
             if(pitcher==batter)return wait("현재 라인업 탭 재확인");
             float gx=pitcher?.695f:.568f,gy=pitcher?.465f:.36f;
             String wanted=pitcher?LINEUP_PITCHER:LINEUP_IMPACT;
-            boolean impact=starterImpactVisible(image,w,h,gx,gy);
+            int starterGrade=comboTileGrade(image,null,w,h,gameX(w,h,gx),Math.round(h*gy));
+            if(starterGrade<0) return wait("라인업 임팩트 여부 재판독");
+            boolean impact=starterGrade==1;
             // Resuming automation mid-lineup must recover from the actual active tab.
             if(!impact) {
                 boolean occupied=replacementLineupTilePresent(image,w,h,gx,gy);
@@ -335,12 +350,13 @@ final class AutoPilot {
             swapStableFrames=0; replacementActionAt=0; pitcherTabPending=false;
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0; scoutRevealCardChosen=false;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
+            comboUncertainImpactSeen=false;
             comboReserveBeforeScroll=null; comboScrollAttempts=0; comboStableBottomChecks=0;comboObservedScroll=false;
             teamExclusionVerified=false; teamExclusionTapPending=false;
             comboHelpLastTapAt=-1; comboReadyAt=-1; exclusionTapAt=-1;
             protectionTicketChosen=false;
             impactProtectionFinished=false; impactProtectionConfirmSent=false;
-            protectionActionAt=0; comboActionAt=0; lineupCardTapAt=0;
+            protectionActionAt=0; comboActionAt=0; lineupCardTapAt=0; lineupReplaceTapAt=-1;
             protectionSlotOpened=false;
             lineupSwapStep=0;
             attendanceSkipped=false; attendanceClaimed=false; attendanceRewardOpened=false; attendanceCloseAttempts=0;
@@ -523,6 +539,8 @@ final class AutoPilot {
                         else {comboStableBottomChecks=0;comboObservedScroll=true;}
                     }
                     if(comboStableBottomChecks>=2) {
+                        if(comboUncertainImpactSeen)
+                            return stop("임팩트 후보 확정 불가 · 계정 초기화 금지 · 카드 확인 필요");
                         if(!comboObservedScroll) return stop("보관 선수 스크롤 실패 · 임팩트 소진으로 판단하지 않음");
                         if(comboCount==0) return stop("보관 선수 전체에서 임팩트 미발견 · 결과 판정 확인 필요");
                         stage=10;comboStarted=false;comboExpected=0;comboPositions.clear();
@@ -537,6 +555,7 @@ final class AutoPilot {
                 return wait("조합 카드 종류 재판독 " + comboMissingImpactFrames);
             }
             comboMissingImpactFrames=0;
+            if(selected==2) comboUncertainImpactSeen=false;
             comboReserveBeforeScroll=null;comboScrollAttempts=0;comboStableBottomChecks=0;comboObservedScroll=false;
             comboExpected=selected+1;comboActionAt=now;
             comboPositions.add(cardPosition(card,w,h));
@@ -810,6 +829,36 @@ final class AutoPilot {
         }
         return false;
     }
+    private Rect replaceButton(List<Text.Line> lines,int w,int h,boolean rightSide) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.865f || b.centerY()>h*.94f ||
+                !line.getText().replaceAll("\\s+","").equals("교체"))continue;
+            if(rightSide ? b.centerX()>gameX(w,h,.70f) && b.centerX()<gameX(w,h,.99f)
+                         : b.centerX()>gameX(w,h,.36f) && b.centerX()<gameX(w,h,.64f)) return b;
+        }
+        return null;
+    }
+    private boolean selectedReplacementPreview(Bitmap image,List<Text.Line> lines,int w,int h) {
+        int[] pixels=swapFingerprint(image,w,h,.697f,.17f,.05f,.078f);
+        int dark=0, colored=0;
+        for(int p:pixels) {
+            int r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            int hi=Math.max(r,Math.max(g,b)),lo=Math.min(r,Math.min(g,b));
+            if(hi<145)dark++;
+            if(hi-lo>35)colored++;
+        }
+        // The empty silhouette is bright, neutral grey. Real portraits remain textured
+        // even when grayscale. OCR of a card-local OVR is an independent confirmation.
+        if(dark>=9 || colored>=10)return true;
+        if(dark>=3 || colored>=3)for(Text.Line line:lines) {
+            Rect box=line.getBoundingBox();
+            if(box!=null && box.centerX()>gameX(w,h,.625f) && box.centerX()<gameX(w,h,.76f)
+                && box.centerY()>h*.073f && box.centerY()<h*.25f
+                && OVR.matcher(line.getText()).find())return true;
+        }
+        return false;
+    }
     private boolean lineupActionPanel(Bitmap image,int w,int h) {
         for(float center:new float[]{.28f,.56f,.85f}) {
             int blue=0,total=0;
@@ -909,11 +958,7 @@ final class AutoPilot {
         return blue>=30;
     }
     private boolean starterImpactVisible(Bitmap image,int w,int h,float gx,float gy) {
-        int[] pixels=swapFingerprint(image,w,h,gx,gy,.04f,.045f);
-        int green=0;
-        for(int p:pixels){int r=(p>>16)&255,g=(p>>8)&255,b=p&255;
-            if(g>90 && g>r*.9f && g>b*1.35f && g-b>30)green++;}
-        return green>=6;
+        return comboTileGrade(image,null,w,h,gameX(w,h,gx),Math.round(h*gy))==1;
     }
     private boolean replacementLineupTilePresent(Bitmap image,int w,int h,float gx,float gy) {
         int[] pixels=swapFingerprint(image,w,h,gx,gy,.035f,.045f);
@@ -1009,7 +1054,12 @@ final class AutoPilot {
                 Matcher match=OVR.matcher(line.getText());
                 if(match.find())ovr=Math.min(ovr,Integer.parseInt(match.group(1)));
             }
-            if(ovr==100)continue;
+            int grade=comboTileGrade(image,lines,w,h,cx,cy);
+            // Clear Impact art remains selectable even if OCR misses the OVR.
+            if(ovr==100) {
+                if(selectedIndex==2 && grade==1)ovr=99;
+                else continue;
+            }
             int yellow=0;
             for(int y=cy-10;y<=cy+10;y+=2)for(int x=cx-16;x<=cx+16;x+=2) {
                 if(x<0||x>=w||y<0||y>=h)continue;
@@ -1017,39 +1067,64 @@ final class AutoPilot {
                 if(rr>190&&gg>145&&bb<75)yellow++;
             }
             if(yellow>=16)continue;
-            int grade=comboTileGrade(image,w,h,cx,cy);
+            if(selectedIndex==2 && grade==-1) comboUncertainImpactSeen=true;
             if(grade<0 || (selectedIndex<2 && grade!=0) || (selectedIndex==2 && grade!=1))continue;
             if(ovr<lowest){lowest=ovr;best=slot;}
         }
         return best;
     }
-    // Broad lime background, sampled across both sides of the portrait.
-    // Narrow green team logos and position badges do not qualify.
-    private int comboTileGrade(Bitmap image,int w,int h,int cx,int cy) {
-        int green=0,pink=0,total=0,left=0,right=0;
-        int rx=Math.max(6,Math.round(h*.038f)),ry=Math.max(8,Math.round(h*.052f));
-        for(int y=cy-ry;y<cy+ry;y+=3)for(int x=cx-rx;x<cx+rx;x+=3) {
+    // Card-local classification. 1=Impact, 0=regular, -1=uncertain, -2=other special.
+    // Official card art uses concept emblems; the observed Impact thumbnails also have
+    // a lime/black upper background and gold stars. Never use the club badge alone.
+    private static final String[] IMPACT_CONCEPTS={"가을사나이","여름사나이","빅게임헌터",
+        "얼리스타터","슬로우스타터","비fa다년계약","라이징스타","프랜차이즈",
+        "신인왕","추억의선수","war상위"};
+    private int comboTileGrade(Bitmap image,List<Text.Line> lines,int w,int h,int cx,int cy) {
+        int rx=Math.max(6,Math.round(h*.043f)), top=cy-Math.round(h*.059f);
+        int bottom=cy+Math.round(h*.035f), green=0,total=0,left=0,right=0;
+        int[] bands=new int[3];
+        int step=Math.max(1,Math.round(h/460f));
+        for(int y=top;y<bottom;y+=step)for(int x=cx-rx;x<cx+rx;x+=step) {
             if(x<0||x>=w||y<0||y>=h)continue;
-            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
-            total++;
-            if(g>100 && g>r*.90f && g>b*1.40f && g-b>40) {
-                green++;if(x<cx)left++;else right++;
+            int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;total++;
+            // Yellow-green rather than dark green uniforms or blue-green position labels.
+            if(g>=110 && r>=75 && g>=r*.87f && g-b>=48 && r-b>=20 && b<=130) {
+                green++;bands[Math.min(2,(y-top)*3/Math.max(1,bottom-top))]++;
+                if(x<cx-rx*.27f)left++;
+                if(x>cx+rx*.27f)right++;
             }
-            if(r>145 && b>95 && r>g*1.40f && b>g*1.20f)pink++;
         }
         if(total==0)return -1;
-        // Signatures use pink stars, even on cards whose portrait is grey.
-        int starPink=0,starTotal=0;
-        for(int y=cy-Math.round(h*.068f);y<cy-Math.round(h*.043f);y+=2)
-            for(int x=cx-Math.round(h*.033f);x<cx+Math.round(h*.033f);x+=2) {
+        int gold=0,pink=0,starTotal=0;
+        for(int y=cy-Math.round(h*.065f);y<cy-Math.round(h*.049f);y+=Math.max(1,step/2))
+            for(int x=cx-Math.round(h*.034f);x<cx+Math.round(h*.034f);x+=Math.max(1,step/2)) {
                 if(x<0||x>=w||y<0||y>=h)continue;
-                int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
-                starTotal++;
-                if(r>145 && b>95 && r>g*1.40f && b>g*1.20f)starPink++;
+                int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;starTotal++;
+                if(r>150 && g>115 && b<140 && r-b>45 && g-b>35)gold++;
+                if(r>145 && b>95 && r>g*1.4f && b>g*1.2f)pink++;
             }
-        if(pink*100>=total*10 || (starTotal>0 && starPink*100>=starTotal*8))return -1;
-        if(green*100>=total*8 && left*100>=total*2 && right*100>=total*2)return 1;
-        if(green*100>=total*5)return -1;
+        boolean concept=false,year=false;
+        if(lines!=null)for(Text.Line line:lines) {
+            Rect box=line.getBoundingBox();
+            if(box==null || Math.abs(box.centerX()-cx)>rx
+                || box.centerY()<cy-h*.015f || box.centerY()>cy+h*.070f)continue;
+            String t=line.getText().replaceAll("\\s+","").toLowerCase(Locale.ROOT);
+            if(t.contains("시그니처")||t.contains("골든글러브")||t.contains("국가대표"))return -2;
+            for(String key:IMPACT_CONCEPTS)if(t.contains(key))concept=true;
+            if(t.contains("임팩트")||t.contains("impact"))concept=true;
+            if(t.matches(".*(?:['’]\\d{2}|(?:19|20)\\d{2}).*")||t.contains("season")||t.contains("live"))year=true;
+        }
+        if(starTotal>0 && pink*100>=starTotal*8)return -2;
+        boolean goldStars=starTotal>0 && gold*100>=starTotal*9;
+        boolean broadLime=green*100>=total*8 && bands[0]*100>=total*3
+            && bands[1]*100>=total*2 && left*100>=total && right*100>=total;
+        if(concept && !year && (goldStars || green*100>=total*3))return 1;
+        if(broadLime && goldStars && !year)return 1;
+        // Don't promote a weak green patch, nor use a possibly Impact-looking card
+        // as an ordinary material. Explicit season/year can safely disambiguate.
+        if(year && !broadLime)return 0;
+        if(goldStars && green*100>=total*4)return -1;
+        if(broadLime || green*100>=total*8 || concept)return -1;
         return 0;
     }
     private int impactGreenPixels(Bitmap image,int w,int h,int cx,int cy) {
