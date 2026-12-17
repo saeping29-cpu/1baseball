@@ -84,15 +84,9 @@ final class AutoPilot {
     private boolean premiumScoutBottomReached;
     private boolean scoutRevealCardChosen;
     private int comboMissingImpactFrames;
-    private int[] comboReserveBeforeScroll;
-    private int comboScrollAttempts;
-    private int comboStableBottomChecks;
-    private boolean comboObservedScroll;
+
     private boolean comboUncertainImpactSeen;
-    private int comboSearchSelected=-1, comboSearchTier=3;
-    private boolean comboReturningTop, comboListMayBeBelowTop=true;
-    private boolean comboPageHasEmptyTail;
-    private int comboTailFrames;
+
     private boolean matchedNamedTarget;
     private int lineupSwapStep;
     private static final String LINEUP_IMPACT = "오명진";
@@ -274,8 +268,33 @@ final class AutoPilot {
             lineupCardTapAt=now;
             return gamePoint(wanted+" 임팩트 카드 중앙 터치",w,h,gx,gy);
         }
-        if(compactText.contains("새로운출석시작"))
+        if(compactText.contains("새로운출석시작")) {
+            Rect confirm=attendanceDialogConfirm(lines,w,h);
+            if(confirm!=null)return new Decision("새로운 출석 시작 확인",confirm,false,false,false);
             return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
+        }
+        // A reward dialog can retain the attendance calendar text behind it.
+        // Prioritize the actual confirmation button over selecting day one again.
+        if(!comboScreen && !lineupScreen && !replacementScreen && stage!=10
+            && !premiumScoutEntered && !scoutDone && !attendanceSkipped) {
+            boolean attendanceContext=attendanceRewardOpened ||
+                compactText.contains("출석체크") || compactText.contains("출석보상");
+            if(attendanceContext) {
+                Rect confirmation=attendanceDialogConfirm(lines,w,h);
+                boolean rewardText=compactText.contains("획득") || compactText.contains("수령")
+                    || compactText.contains("보상");
+                if(confirmation!=null && (attendanceRewardOpened || rewardText)) {
+                    attendanceClaimed=true;
+                    return new Decision("출석 보상 수령 후 확인 버튼",confirmation,false,false,false);
+                }
+                if(rewardText && (compactText.contains("획득했습니다") || compactText.contains("획득하셨습니다")
+                    || compactText.contains("보상을받았습니다") || compactText.contains("수령했습니다")
+                    || compactText.contains("수령하였습니다"))) {
+                    attendanceClaimed=true;
+                    return gamePoint("출석 보상 수령 후 확인 위치",w,h,.50f,.604f);
+                }
+            }
+        }
         if((compactText.contains("선택한카드변경") || compactText.contains("변경을원할시"))
             && compactText.contains("선택하기"))
             return gamePoint("스카우트 카드 선택하기",w,h,.50f,.936f);
@@ -308,11 +327,10 @@ final class AutoPilot {
             if(comboAwaitingResult) {
                 if(resultX==null) resultX=comboGuideClose(image,lines,w,h);
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
+                comboMissingImpactFrames=0;
                 protectionTicketChosen=false; protectionSlotOpened=false;
                 teamExclusionTapPending=false;
                 comboExpected=0; comboPositions.clear();
-                comboReserveBeforeScroll=null;comboScrollAttempts=0;comboStableBottomChecks=0;comboObservedScroll=false;
-                comboSearchSelected=-1;comboListMayBeBelowTop=true;comboReturningTop=false;comboTailFrames=0;
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
             }
@@ -355,9 +373,8 @@ final class AutoPilot {
             swapStableFrames=0; replacementActionAt=0; pitcherTabPending=false;
             scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0; scoutRevealCardChosen=false;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
+            comboMissingImpactFrames=0;
             comboUncertainImpactSeen=false;
-            comboSearchSelected=-1;comboSearchTier=3;comboListMayBeBelowTop=true;comboReturningTop=false;comboTailFrames=0;
-            comboReserveBeforeScroll=null; comboScrollAttempts=0; comboStableBottomChecks=0;comboObservedScroll=false;
             teamExclusionVerified=false; teamExclusionTapPending=false;
             comboHelpLastTapAt=-1; comboReadyAt=-1; exclusionTapAt=-1;
             protectionTicketChosen=false;
@@ -428,6 +445,14 @@ final class AutoPilot {
         if (compact.contains("출석체크") || (s.contains("출석")
             && (s.contains("보상") || s.contains("받기") || s.contains("티켓")))) {
             if(compact.contains("출석체크") && firstAttendanceClaimed(image,w,h)) attendanceClaimed=true;
+            Rect receive=attendanceReceiveButton(lines,w,h);
+            if(receive!=null && !attendanceClaimed) {
+                attendanceRewardOpened=true;
+                return new Decision("출석 보상 받기",receive,false,false,false);
+            }
+            if(compact.contains("수령완료") || compact.contains("받기완료") || compact.contains("출석완료")
+                || compact.contains("보상수령") || compact.contains("획득완료")
+                || compact.contains("이미수령") || compact.contains("이미획득")) attendanceClaimed=true;
             if(compact.contains("출석체크") && !attendanceClaimed) {
                 if(!attendanceRewardOpened || ++attendanceCloseAttempts>=3) {
                     attendanceRewardOpened=true; attendanceCloseAttempts=0;
@@ -435,11 +460,10 @@ final class AutoPilot {
                 }
                 return wait("출석 보상 팝업 대기");
             }
-            if(compact.contains("받기") || compact.contains("모두받기") || compact.contains("수령하기"))
+            if(!attendanceClaimed && (compact.contains("받기") || compact.contains("모두받기") || compact.contains("수령하기"))) {
+                attendanceRewardOpened=true;
                 return tapFirst(lines,new String[]{"모두 받기","받기","수령하기"},"출석 보상 받기",w,h);
-            if(compact.contains("수령완료") || compact.contains("받기완료") || compact.contains("출석완료")
-                || compact.contains("보상수령") || compact.contains("획득완료")
-                || compact.contains("이미수령") || compact.contains("이미획득")) attendanceClaimed=true;
+            }
             if(!attendanceClaimed) return wait("출석 보상 수령 상태 확인 대기");
             attendanceSkipped=true;
             Rect attendanceX=closeMark(lines,w,h);
@@ -536,64 +560,22 @@ final class AutoPilot {
                 comboAwaitingResult=true;comboActionAt=now;
                 return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
             }
-            // Search each material kind from the very top. Regular 1–3 stars first,
-            // then 4, then 5; special cards are never used as ordinary materials.
-            if(comboSearchSelected!=selected) {
-                comboSearchSelected=selected;comboSearchTier=3;
-                beginComboSearch(comboListMayBeBelowTop);
-            }
-            if(comboReturningTop) {
-                int[] frame=reserveFingerprint(image,w,h);
-                if(comboReserveBeforeScroll!=null) {
-                    if(reserveDifference(frame,comboReserveBeforeScroll)<5)comboStableBottomChecks++;
-                    else comboStableBottomChecks=0;
-                }
-                if(comboStableBottomChecks>=2) {
-                    comboReturningTop=false;comboListMayBeBelowTop=false;
-                    beginComboSearch(false);
-                } else {
-                    if(comboScrollAttempts>=16)return stop("보관 선수 목록 처음 확인 실패 · 초기화 금지");
-                    comboReserveBeforeScroll=frame;comboScrollAttempts++;comboPositions.clear();
-                    return comboListSwipe(w,h,true,"보관 선수 목록 처음으로 이동");
-                }
-            }
-            Rect card=nextComboCard(image,lines,w,h,selected,comboSearchTier);
+            // User requested visible inventory only: never scroll or rewind.
+            // nextComboCard ranks ordinary 1–3, then 4, then 5 stars in one pass.
+            comboUncertainImpactSeen=false;
+            Rect card=nextComboCard(image,lines,w,h,selected,5);
             if(card==null) {
-                int[] frame=reserveFingerprint(image,w,h);
-                if(comboReserveBeforeScroll!=null) {
-                    if(reserveDifference(frame,comboReserveBeforeScroll)<5)comboStableBottomChecks++;
-                    else {comboStableBottomChecks=0;comboObservedScroll=true;}
-                }
-                // A partial last row proves the inventory ends within the viewport.
-                // Confirm across two frames; a full, unmoving viewport is not proof.
-                comboTailFrames=comboPageHasEmptyTail?comboTailFrames+1:0;
-                boolean end=comboTailFrames>=2 || (comboStableBottomChecks>=2 && comboObservedScroll);
-                if(end) {
-                    if(selected<2 && comboSearchTier<5) {
-                        comboSearchTier++;
-                        beginComboSearch(comboListMayBeBelowTop);
-                        return wait("일반 "+(comboSearchTier-1)+"성 이하 소진 · 일반 "+comboSearchTier+"성 탐색");
-                    }
-                    if(comboUncertainImpactSeen)
-                        return stop("보관 선수 등급 판독 불확실 · 오초기화 방지 · 카드 확인 필요");
-                    // Exhaustion is now a valid reset condition even before the first combination.
-                    stage=10;comboStarted=false;comboExpected=0;comboPositions.clear();
-                    return tapAt(lines,"뒤로가기",selected<2
-                        ?"일반 카드 1장 이하 확인 · 초기화 경로 이동"
-                        :"임팩트 소진 확인 · 초기화 경로 이동",w,h,.50f,.98f);
-                }
-                if(comboPageHasEmptyTail)return wait("보관 선수 마지막 칸 재확인");
-                if(comboStableBottomChecks>=2 && !comboObservedScroll)
-                    return stop("보관 선수 목록 전체 확인 실패 · 초기화 금지");
-                if(comboScrollAttempts>=16)return stop("보관 선수 목록 끝 확인 실패 · 초기화 금지");
-                comboReserveBeforeScroll=frame;comboScrollAttempts++;comboListMayBeBelowTop=true;
-                comboPositions.clear();
-                return comboListSwipe(w,h,false,selected<2?"일반 카드 계속 탐색":"임팩트 카드 계속 탐색");
+                if(++comboMissingImpactFrames<3)
+                    return wait("현재 보관 선수 화면 재확인 "+comboMissingImpactFrames+"/3");
+                if(comboUncertainImpactSeen)
+                    return stop("카드 등급 판독 불확실 · 초기화 금지");
+                stage=10;comboStarted=false;comboExpected=0;comboPositions.clear();
+                comboMissingImpactFrames=0;
+                return tapAt(lines,"뒤로가기",selected<2
+                    ?"현재 화면 일반 카드 1장 이하 · 초기화"
+                    :"현재 화면 임팩트 없음 · 초기화",w,h,.50f,.98f);
             }
             comboMissingImpactFrames=0;
-            comboUncertainImpactSeen=false;
-            comboReserveBeforeScroll=null;comboScrollAttempts=0;comboStableBottomChecks=0;
-            comboObservedScroll=false;comboTailFrames=0;
             comboExpected=selected+1;comboActionAt=now;
             comboPositions.add(cardPosition(card,w,h));
             return new Decision((selected<2?"일반 카드 선택 ":"임팩트 카드 선택 ")+comboExpected+"/3",card,false,false,false);
@@ -612,11 +594,10 @@ final class AutoPilot {
             if(comboAwaitingResult) {
                 if(resultX==null) resultX=comboGuideClose(image,lines,w,h);
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
+                comboMissingImpactFrames=0;
                 protectionTicketChosen=false; protectionSlotOpened=false;
                 teamExclusionTapPending=false;
                 comboExpected=0; comboPositions.clear();
-                comboReserveBeforeScroll=null;comboScrollAttempts=0;comboStableBottomChecks=0;comboObservedScroll=false;
-                comboSearchSelected=-1;comboListMayBeBelowTop=true;comboReturningTop=false;comboTailFrames=0;
                 if(resultX!=null) return new Decision("평범한 임팩트 결과 닫기 X",resultX,false,false,false);
                 return tapAt(lines,"확인","평범한 임팩트 결과 닫고 다음 조합",w,h,.61f,.74f);
             }
@@ -1023,6 +1004,28 @@ final class AutoPilot {
         int px=gameX(w,h,x), py=Math.round(h*y);
         return new Decision(message,new Rect(px,py,px+1,py+1),false,false,false);
     }
+    private Rect attendanceDialogConfirm(List<Text.Line> lines,int w,int h) {
+        Rect best=null;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerX()<gameX(w,h,.27f) || b.centerX()>gameX(w,h,.73f)
+                || b.centerY()<h*.35f || b.centerY()>h*.96f)continue;
+            String t=line.getText().replaceAll("\\s+","");
+            if(t.equals("확인") || t.equals("확인하기")) {
+                if(best==null || b.centerY()>best.centerY())best=b;
+            }
+        }
+        return best;
+    }
+    private Rect attendanceReceiveButton(List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.33f || b.centerY()>h*.96f)continue;
+            String t=line.getText().replaceAll("\\s+","");
+            if(t.equals("모두받기")||t.equals("받기")||t.equals("수령하기")||t.equals("보상받기")) return b;
+        }
+        return null;
+    }
     private boolean firstAttendanceClaimed(Bitmap image,int w,int h) {
         int yellow=0;
         for(int y=(int)(h*.31f);y<(int)(h*.36f);y+=2)
@@ -1077,15 +1080,6 @@ final class AutoPilot {
         }
         return visible>0 ? visible : count;
     }
-    private void beginComboSearch(boolean rewind) {
-        comboReturningTop=rewind;comboReserveBeforeScroll=null;comboScrollAttempts=0;
-        comboStableBottomChecks=0;comboObservedScroll=false;comboTailFrames=0;
-        comboUncertainImpactSeen=false;
-    }
-    private Decision comboListSwipe(int w,int h,boolean reverse,String message) {
-        int x=gameX(w,h,.52f),top=Math.round(h*.625f),bottom=Math.round(h*.875f);
-        return new Decision(message,new Rect(x,reverse?top:bottom,x,reverse?bottom:top),false,false,false,true);
-    }
     private boolean reserveTileVisible(Bitmap image,int w,int h,int cx,int cy) {
         int lit=0,n=0,step=Math.max(1,Math.round(h/310f));
         for(int y=cy-Math.round(h*.055f);y<cy+Math.round(h*.053f);y+=step)
@@ -1120,11 +1114,10 @@ final class AutoPilot {
         return count>=1&&count<=5?count:0;
     }
     private Rect nextComboCard(Bitmap image,List<Text.Line> lines,int w,int h,int selectedIndex,int tier) {
-        Rect best=null;int lowest=101,bestStars=7,lastVisible=-1;
-        boolean[] present=new boolean[18];
+        Rect best=null;int lowest=101,bestStars=7;
         for(int row=0;row<2;row++) for(int col=0;col<9;col++) {
             float gx=.057f+col*.1105f,gy=row==0?.678f:.819f;
-            int cx=gameX(w,h,gx),cy=Math.round(h*gy),index=row*9+col;
+            int cx=gameX(w,h,gx),cy=Math.round(h*gy);
             Rect slot=new Rect(cx,cy,cx+1,cy+1);
             int ovr=100;
             for(Text.Line line:lines) {
@@ -1135,7 +1128,6 @@ final class AutoPilot {
                 if(match.find())ovr=Math.min(ovr,Integer.parseInt(match.group(1)));
             }
             if(ovr==100 && !reserveTileVisible(image,w,h,cx,cy))continue;
-            present[index]=true;lastVisible=index;
             if(comboPositions.contains(cardPosition(slot,w,h)))continue;
             int yellow=0;
             for(int y=cy-10;y<=cy+10;y+=2)for(int x=cx-16;x<=cx+16;x+=2) {
@@ -1163,10 +1155,6 @@ final class AutoPilot {
                 }
             }
         }
-        // Require contiguous occupied slots before the empty tail; gaps can be
-        // a rendering/OCR issue rather than an actual exhausted list.
-        comboPageHasEmptyTail=lastVisible<17;
-        for(int i=0;i<=lastVisible;i++)if(!present[i])comboPageHasEmptyTail=false;
         return best;
     }
     // Card-local classification. 1=Impact, 0=regular, -1=uncertain, -2=other special.
@@ -1232,24 +1220,6 @@ final class AutoPilot {
                 if(g>75 && g>r*1.15f && g>b*.90f)green++;
             }
         return green;
-    }
-    private int[] reserveFingerprint(Bitmap image,int w,int h) {
-        int[] sample=new int[144];int i=0;
-        for(int row=0;row<8;row++) for(int col=0;col<18;col++) {
-            int x=gameX(w,h,.025f+col*.055f),y=(int)(h*(.614f+row*.037f));
-            sample[i++]=image.getPixel(Math.max(0,Math.min(w-1,x)),Math.max(0,Math.min(h-1,y)));
-        }
-        return sample;
-    }
-    private int reserveDifference(int[] a,int[] b) {
-        int sum=0;
-        for(int i=0;i<a.length;i++) {
-            int p=a[i],q=b[i];
-            sum+=Math.abs(((p>>16)&255)-((q>>16)&255));
-            sum+=Math.abs(((p>>8)&255)-((q>>8)&255));
-            sum+=Math.abs((p&255)-(q&255));
-        }
-        return sum/(a.length*3);
     }
     /** Returns a high-confidence toggle rectangle next to the OCR label. */
     private Rect teamExclusionSwitch(Bitmap image,Rect label,int w,int h) {
