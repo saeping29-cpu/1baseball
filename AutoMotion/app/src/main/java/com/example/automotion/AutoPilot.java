@@ -1243,6 +1243,17 @@ final class AutoPilot {
     private static final String[] IMPACT_CONCEPTS={"가을사나이","여름사나이","빅게임헌터",
         "얼리스타터","슬로우스타터","비fa다년계약","라이징스타","프랜차이즈",
         "신인왕","추억의선수","war상위"};
+    private boolean closeConceptMatch(String text,String concept) {
+        if(text.contains(concept))return true;
+        if(concept.length()<5)return false;
+        for(int i=0;i+concept.length()<=text.length();i++) {
+            int errors=0;
+            for(int j=0;j<concept.length();j++)
+                if(text.charAt(i+j)!=concept.charAt(j))errors++;
+            if(errors<=1)return true;
+        }
+        return false;
+    }
     private int comboTileGrade(Bitmap image,List<Text.Line> lines,int w,int h,int cx,int cy) {
         int rx=Math.max(6,Math.round(h*.043f)), top=cy-Math.round(h*.059f);
         int bottom=cy+Math.round(h*.035f), green=0,total=0,left=0,right=0;
@@ -1251,8 +1262,7 @@ final class AutoPilot {
         for(int y=top;y<bottom;y+=step)for(int x=cx-rx;x<cx+rx;x+=step) {
             if(x<0||x>=w||y<0||y>=h)continue;
             int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;total++;
-            // Yellow-green rather than dark green uniforms or blue-green position labels.
-            if(g>=110 && r>=75 && g>=r*.87f && g-b>=48 && r-b>=20 && b<=130) {
+            if(g>=105 && r>=65 && g>=r*.85f && g-b>=42 && r-b>=15 && b<=140) {
                 green++;bands[Math.min(2,(y-top)*3/Math.max(1,bottom-top))]++;
                 if(x<cx-rx*.27f)left++;
                 if(x>cx+rx*.27f)right++;
@@ -1267,33 +1277,30 @@ final class AutoPilot {
                 if(r>150 && g>115 && b<140 && r-b>45 && g-b>35)gold++;
                 if(r>145 && b>95 && r>g*1.4f && b>g*1.2f)pink++;
             }
-        boolean concept=false,year=false, namedConcept=false;
+        boolean explicit=false,named=false,year=false,other=false;
         if(lines!=null)for(Text.Line line:lines) {
             Rect box=line.getBoundingBox();
             if(box==null || Math.abs(box.centerX()-cx)>rx
-                || box.centerY()<cy-h*.015f || box.centerY()>cy+h*.070f)continue;
+                || box.centerY()<cy-h*.060f || box.centerY()>cy+h*.070f)continue;
+            // Reject lines spanning neighboring cards.
+            if(box.width()>rx*2.6f)continue;
             String t=line.getText().replaceAll("\\s+","").toLowerCase(Locale.ROOT);
-            if(t.contains("시그니처")||t.contains("골든글러브")||t.contains("국가대표"))return -2;
-            for(String key:IMPACT_CONCEPTS)if(t.contains(key)) {concept=true;namedConcept=true;}
-            if(t.contains("임팩트")||t.contains("impact"))concept=true;
+            if(t.contains("시그니처")||t.contains("골든글러브")||t.contains("국가대표")
+                ||t.contains("signature"))other=true;
+            if(t.contains("임팩트")||t.contains("impact"))explicit=true;
+            for(String key:IMPACT_CONCEPTS)if(closeConceptMatch(t,key))named=true;
             if(t.matches(".*(?:['’]\\d{2}|(?:19|20)\\d{2}).*")||t.contains("season")||t.contains("live"))year=true;
         }
-        if(starTotal>0 && pink*100>=starTotal*8)return -2;
+        if(other || (starTotal>0 && pink*100>=starTotal*8))return -2;
         boolean goldStars=starTotal>0 && gold*100>=starTotal*9;
-        boolean broadLime=green*100>=total*8 && bands[0]*100>=total*3
+        boolean broadLime=green*100>=total*8 && bands[0]*100>=total*2
             && bands[1]*100>=total*2 && left*100>=total && right*100>=total;
-        // A recognized Impact concept on the card name strip is direct evidence.
-        // Gold stars alone are shared with ordinary cards.
-        if(concept && !year && (goldStars || green*100>=total*3))return 1;
-        // Named Impact concepts may remain readable when the artwork is dark.
-        if(namedConcept && !year && !goldStars && !broadLime)return 1;
-        if(concept && !year)return -1;
-        if(broadLime && goldStars && !year)return 1;
-        // Don't promote a weak green patch, nor use a possibly Impact-looking card
-        // as an ordinary material. Explicit season/year can safely disambiguate.
-        if(year && !broadLime && !concept)return 0;
-        if(goldStars && green*100>=total*4)return -1;
-        if(broadLime || green*100>=total*8 || concept)return -1;
+        // A year can coexist with the concept name on an Impact card.
+        if(explicit || named)return 1;
+        if(broadLime && goldStars)return 1;
+        if(broadLime || (goldStars && green*100>=total*4))return -1;
+        if(year)return 0;
+        if(green*100>=total*8)return -1;
         return 0;
     }
     private int impactGreenPixels(Bitmap image,int w,int h,int cx,int cy) {
