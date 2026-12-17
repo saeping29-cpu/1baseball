@@ -1277,31 +1277,34 @@ final class AutoPilot {
                 if(r>150 && g>115 && b<140 && r-b>45 && g-b>35)gold++;
                 if(r>145 && b>95 && r>g*1.4f && b>g*1.2f)pink++;
             }
-        boolean explicit=false,named=false,year=false,other=false;
+        boolean name=false,year=false,other=false,explicit=false;
         if(lines!=null)for(Text.Line line:lines) {
             Rect box=line.getBoundingBox();
             if(box==null || Math.abs(box.centerX()-cx)>rx
-                || box.centerY()<cy-h*.060f || box.centerY()>cy+h*.070f)continue;
-            // Reject lines spanning neighboring cards.
-            if(box.width()>rx*2.6f)continue;
+                || box.centerY()<cy-h*.060f || box.centerY()>cy+h*.070f
+                || box.width()>rx*2.6f)continue;
             String t=line.getText().replaceAll("\\s+","").toLowerCase(Locale.ROOT);
             if(t.contains("시그니처")||t.contains("골든글러브")||t.contains("국가대표")
                 ||t.contains("signature"))other=true;
             if(t.contains("임팩트")||t.contains("impact"))explicit=true;
-            for(String key:IMPACT_CONCEPTS)if(closeConceptMatch(t,key))named=true;
-            if(t.matches(".*(?:['’]\\d{2}|(?:19|20)\\d{2}).*")||t.contains("season")||t.contains("live"))year=true;
+            // Impact thumbnails show the player name without a season year.
+            if(t.matches(".*[가-힣]{2,5}.*"))name=true;
+            if(t.matches(".*(?:['’]\\d{2}|(?:19|20)\\d{2}|\\d{2}[가-힣]{2,4}).*")
+                ||t.contains("season")||t.contains("live"))year=true;
         }
         if(other || (starTotal>0 && pink*100>=starTotal*8))return -2;
+        if(explicit)return 1;
         boolean goldStars=starTotal>0 && gold*100>=starTotal*9;
         boolean broadLime=green*100>=total*8 && bands[0]*100>=total*2
             && bands[1]*100>=total*2 && left*100>=total && right*100>=total;
-        // A year can coexist with the concept name on an Impact card.
-        if(explicit || named)return 1;
+        boolean distributedLime=green*100>=total*5 && bands[0]>0 && bands[1]>0
+            && left>0 && right>0;
         if(broadLime && goldStars)return 1;
-        if(broadLime || (goldStars && green*100>=total*4))return -1;
+        if(name && !year && distributedLime && goldStars)return 1;
+        // A name without a year alone is insufficient: OCR can miss a year.
+        if(broadLime || distributedLime || (goldStars && !year && name))return -1;
         if(year)return 0;
-        if(green*100>=total*8)return -1;
-        return 0;
+        return -1;
     }
     private int impactGreenPixels(Bitmap image,int w,int h,int cx,int cy) {
         int green=0;
