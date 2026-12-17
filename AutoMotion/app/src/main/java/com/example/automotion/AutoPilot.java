@@ -42,6 +42,8 @@ final class AutoPilot {
     private int comboExpected = 0;
     private boolean scoutDone, swapDone;
     private boolean teamTapped;
+    private boolean restartPending;
+    private long restartTapAt;
     private boolean introductionSkipped;
     private boolean clubConfirmed;
     private boolean starterCardChosen;
@@ -93,11 +95,11 @@ final class AutoPilot {
     private static final String LINEUP_IMPACT = "오명진";
     private static final String LINEUP_PITCHER = "김택연";
     private static final String[][] TARGETS = {
-        {"김도영", "빅게임헌터"}, {"추신수", "빅게임헌터"}, {"봉중근", "가을사나이"},
-        {"구창모", "빅게임헌터"}, {"쿠에바스", "빅게임헌터"}, {"황재균", "빅게임헌터"},
-        {"윤석민", "가을사나이"}, {"최동원", "가을사나이"}, {"조성환", "빅게임헌터"},
-        {"박찬호", "여름사나이"}, {"오승환", "여름사나이"}, {"이승엽", "빅게임헌터"},
-        {"곽빈", "빅게임헌터"}, {"후라도", "가을사나이"}
+        {"김도영","가을사나이"}, {"김도영","빅게임헌터"}, {"추신수","빅게임헌터"},
+        {"봉중근","빅게임헌터"}, {"구창모","가을사나이"}, {"쿠에바스","빅게임헌터"},
+        {"황재균","빅게임헌터"}, {"윤석민","빅게임헌터"}, {"최동원","빅게임헌터"},
+        {"조성환","가을사나이"}, {"박찬호","빅게임헌터"}, {"오승환","여름사나이"},
+        {"이승엽","빅게임헌터"}, {"곽빈","빅게임헌터"}, {"후라도","가을사나이"}
     };
 
     void inspect(Bitmap image, Callback callback) {
@@ -149,6 +151,9 @@ final class AutoPilot {
             && (compactText.contains("초기화되었습니다") || compactText.contains("초기화됐습니다")
                 || compactText.contains("초기화되었") || compactText.contains("초기화완료"));
         if(resetComplete) {
+            // The next account cycle must accept the team selection again.
+            restartPending=true; teamTapped=false; clubConfirmed=false;
+            stage=0; lastResult=-1; repeatResult=0; sameScreen=0; previous="";
             for(Text.Line line:lines) {
                 Rect box=line.getBoundingBox();
                 if(box!=null && line.getText().replaceAll("\\s+","").equals("확인")
@@ -426,6 +431,19 @@ final class AutoPilot {
             }
 
         }
+        if(restartPending && !resetComplete && !compactText.contains("초기화")) {
+            if(compactText.contains("터치하여시작") || compactText.contains("터치해서시작")
+                || compactText.contains("tap to start".replace(" ",""))
+                || compactText.contains("게임시작")) {
+                long t=android.os.SystemClock.elapsedRealtime();
+                if(t-restartTapAt<1200)return wait("게임 시작 화면 전환 대기");
+                restartTapAt=t;
+                return gamePoint("초기화 후 게임 시작",w,h,.50f,.80f);
+            }
+            if(compactText.contains("구단주가될팀을고르세요") || s.contains("team select")
+                || (s.contains("두산 베어스") && s.contains("선수 라인업")))
+                restartPending=false;
+        }
         if (s.contains("team select") || s.contains("구단주가 될 팀을 고르세요")
             || (s.contains("두산 베어스") && s.contains("선수 라인업"))) {
             if(teamTapped) return wait("구단 선택 화면 전환 대기");
@@ -633,8 +651,7 @@ final class AutoPilot {
             if(card==null) {
                 if(++comboMissingImpactFrames<3)
                     return wait("현재 보관 선수 화면 재확인 "+comboMissingImpactFrames+"/3");
-                if(comboUncertainImpactSeen)
-                    return stop("카드 등급 판독 불확실 · 초기화 금지");
+                // No target was obtained in the completed combination cycle.
                 stage=10;comboStarted=false;comboExpected=0;comboPositions.clear();
                 comboMissingImpactFrames=0;
                 return tapAt(lines,"뒤로가기",selected<2
@@ -815,8 +832,12 @@ final class AutoPilot {
         return false;
     }
     private boolean isGoodTarget(String text,int ovr) {
-        if(!matchesTarget(text)) return false;
-        return text.contains("오승환") && text.contains("여름사나이") ? ovr>=75 : ovr>=76;
+        for(String[] target:TARGETS) {
+            if(text.contains(target[0].toLowerCase(Locale.ROOT))
+                && text.contains(target[1].toLowerCase(Locale.ROOT)))
+                return ovr >= (target[0].equals("오승환") && target[1].equals("여름사나이") ? 75 : 76);
+        }
+        return false;
     }
     private int resultOvr(List<Text.Line> lines,int w,int h) {
         int best=-1; int size=0;
