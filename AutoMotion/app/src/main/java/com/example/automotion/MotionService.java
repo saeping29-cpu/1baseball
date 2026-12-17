@@ -245,50 +245,76 @@ public class MotionService extends AccessibilityService {
             }
         });
     }
-    private void focusResetField(int token) {
-        android.graphics.Point screen=new android.graphics.Point();
-        windows.getDefaultDisplay().getRealSize(screen);
-        // Gray field in the centered reset dialog (reference y=436/922).
-        int x=screen.x/2, y=Math.round(screen.y*.473f);
+    private boolean resetActive(int token) { return pilot!=null && token==pilotToken; }
+
+    private void resetTap(int x,int y,int token,Runnable next) {
+        if(!resetActive(token))return;
         Path path=new Path();path.moveTo(x,y);
         GestureDescription gesture=new GestureDescription.Builder()
             .addStroke(new GestureDescription.StrokeDescription(path,0,90)).build();
         if(!dispatchGesture(gesture,new GestureResultCallback(){
             @Override public void onCompleted(GestureDescription g) {
-                handler.postDelayed(() -> {
-                    if(pilot==null || token!=pilotToken)return;
-                    boolean filled=setResetText();
-                    if(!filled) {
-                        android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
-                            getSystemService(INPUT_METHOD_SERVICE);
-                        if(pilotStatus!=null)pilotStatus.setText("입력칸을 열었어. 키보드 입력 상태 확인 필요");
-                        pilotPause("게임 입력칸이 접근성 입력을 지원하지 않음 · 직접 문구 입력 필요");
-                        return;
-                    }
-                    scanPilot(token);
-                },500);
+                handler.postDelayed(() -> {if(resetActive(token))next.run();},650);
             }
-            @Override public void onCancelled(GestureDescription g) {pilotPause("초기화 입력칸 터치 취소");}
-        },handler)) pilotPause("초기화 입력칸 터치 실패");
+            @Override public void onCancelled(GestureDescription g) {
+                if(resetActive(token))pilotPause("초기화 터치 취소");
+            }
+        },handler))pilotPause("초기화 터치 실패");
     }
-    private boolean setResetText() {
-        AccessibilityNodeInfo root=getRootInActiveWindow();
-        if(root==null)return false;
-        try{return fillResetField(root);}finally{root.recycle();}
+
+    private void focusResetField(int token) {
+        android.graphics.Point screen=new android.graphics.Point();
+        windows.getDefaultDisplay().getRealSize(screen);
+        try {
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)
+                getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("초기화 문구","COM2US PROBASEBALL"));
+        } catch (RuntimeException e) {
+            pilotPause("클립보드 준비 실패");return;
+        }
+        if(pilotStatus!=null)pilotStatus.setText("초기화 입력칸 열기");
+        resetTap(screen.x/2,Math.round(screen.y*.473f),token,() ->
+            resetTap(Math.round(screen.x*.829f),Math.round(screen.y*.526f),token,() ->
+                findResetClipboard(token,0)));
     }
-    private boolean fillResetField(AccessibilityNodeInfo node) {
-        if(node.isEditable()) {
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-            android.os.Bundle args=new android.os.Bundle();
-            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"COM2US PROBASEBALL");
-            return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
-        }
-        for(int i=0;i<node.getChildCount();i++) {
-            AccessibilityNodeInfo child=node.getChild(i);
-            if(child!=null) {boolean ok=fillResetField(child);child.recycle();if(ok)return true;}
-        }
-        return false;
+
+    private void findResetClipboard(int token,int attempt) {
+        if(!resetActive(token))return;
+        if(attempt>=6) {pilotPause("키보드 클립보드에서 초기화 문구를 찾지 못함");return;}
+        takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
+            @Override public void onFailure(int error) {
+                handler.postDelayed(() -> findResetClipboard(token,attempt+1),400);
+            }
+            @Override public void onSuccess(ScreenshotResult result) {
+                HardwareBuffer buffer=result.getHardwareBuffer();
+                Bitmap wrapped=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
+                Bitmap image=wrapped==null?null:wrapped.copy(Bitmap.Config.ARGB_8888,false);
+                buffer.close();
+                if(image==null) {findResetClipboard(token,attempt+1);return;}
+                int height=image.getHeight();
+                com.google.mlkit.vision.text.TextRecognizer reader=
+                    com.google.mlkit.vision.text.TextRecognition.getClient(
+                        new com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions.Builder().build());
+                reader.process(com.google.mlkit.vision.common.InputImage.fromBitmap(image,0))
+                    .addOnSuccessListener(text -> {
+                        if(!resetActive(token))return;
+                        android.graphics.Rect match=null;
+                        for(com.google.mlkit.vision.text.Text.TextBlock block:text.getTextBlocks())
+                            for(com.google.mlkit.vision.text.Text.Line line:block.getLines()) {
+                                android.graphics.Rect box=line.getBoundingBox();
+                                String value=line.getText().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]","");
+                                if(box!=null && box.centerY()>height*.50f && value.contains("COM2USPROBASEBALL"))match=box;
+                            }
+                        if(match==null) {handler.postDelayed(() -> findResetClipboard(token,attempt+1),400);return;}
+                        android.graphics.Point screen=new android.graphics.Point();
+                        windows.getDefaultDisplay().getRealSize(screen);
+                        resetTap(match.centerX(),match.centerY(),token,() ->
+                            resetTap(Math.round(screen.x*.96f),Math.round(screen.y*.452f),token,() -> scanPilot(token)));
+                    })
+                    .addOnFailureListener(e -> handler.postDelayed(() -> findResetClipboard(token,attempt+1),400))
+                    .addOnCompleteListener(t -> {reader.close();image.recycle();});
+            }
+        });
     }
     private void pilotPause(String message) {
         if(pilot!=null) pilot.close();
