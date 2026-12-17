@@ -127,6 +127,21 @@ final class AutoPilot {
             || compactText.contains("보관선수") || compactText.contains("추가효과")))
             || (compactText.contains("조합") && compactText.contains("보관선수")
                 && compactText.contains("선호구단제외"));
+        // Reset completion alert: the single centered confirmation must be handled
+        // before generic reset, result, or loading logic.
+        boolean resetComplete=(compactText.contains("계정정보") || compactText.contains("라인업및모든"))
+            && (compactText.contains("초기화되었습니다") || compactText.contains("초기화됐습니다")
+                || compactText.contains("초기화되었") || compactText.contains("초기화완료"));
+        if(resetComplete) {
+            for(Text.Line line:lines) {
+                Rect box=line.getBoundingBox();
+                if(box!=null && line.getText().replaceAll("\\s+","").equals("확인")
+                    && Math.abs(box.centerX()-w*.5f)<h*.18f
+                    && box.centerY()>h*.54f && box.centerY()<h*.72f)
+                    return new Decision("초기화 완료 알림 확인",box,false,false,false);
+            }
+            return gamePoint("초기화 완료 알림 확인",w,h,.50f,.628f);
+        }
         long now=android.os.SystemClock.elapsedRealtime();
         // One protection attempt per account cycle. The middle tile is the Impact ticket.
         if(compactText.contains("보호아이템선택")) {
