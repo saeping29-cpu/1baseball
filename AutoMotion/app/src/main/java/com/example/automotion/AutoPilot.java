@@ -344,16 +344,18 @@ final class AutoPilot {
         // Only explicit reset dialogs can stop for a missing reset authorization.
         // Settings/menu words alone are not an account-reset confirmation.
         if (!comboScreen) {
-            boolean resetEntry=compactText.contains("com2usprobaseball")
-                && compactText.contains("초기화") && (compactText.contains("키를입력") || compactText.contains("확인"));
+            boolean resetEntry=compactText.contains("com2usprobaseball") && compactText.contains("초기화");
             boolean resetWarning=compactText.contains("정말초기화")
-                || (compactText.contains("계정초기화") && compactText.contains("초기화진행")
-                    && compactText.contains("구매") && compactText.contains("확인"));
+                || (compactText.contains("계정초기화") && compactText.contains("초기화진행") && compactText.contains("구매"));
             if(resetEntry || resetWarning) {
-                if(stage<10)return stop("초기화 전 결과 판정 기록 없음 · 실제 초기화 팝업");
-                if(resetEntry && compactText.contains("키를입력"))
-                    return new Decision("초기화 문구 입력",null,false,false,true);
-                return tap(lines,"확인",resetEntry?"초기화 최종 확인":"초기화 경고 확인",w,h);
+                if(stage<10)return stop("초기화 전 결과 판정 기록 없음");
+                if(resetEntry && (compactText.contains("키를입력") || compactText.contains("입력하세요"))) {
+                    // Service focuses the gray field and enters the required phrase.
+                    return new Decision("초기화 입력칸 · COM2US PROBASEBALL 입력",null,false,false,true);
+                }
+                Rect confirm=resetConfirm(lines,w,h);
+                return confirm!=null ? new Decision("초기화 확인",confirm,false,false,false)
+                    : gamePoint("초기화 확인 버튼",w,h,.605f,.655f);
             }
             if(stage==10 && s.contains("google") && s.contains("hive") && s.contains("apple")
                 && compactText.contains("계정초기화") && !compactText.contains("스카우트"))
@@ -713,6 +715,15 @@ final class AutoPilot {
         if (unknownFrames < 40) return wait("화면 전환/로딩 재확인 " + unknownFrames);
         unknownFrames=0;
         return wait("화면이 확인되지 않아 재탐색 중");
+    }
+    private Rect resetConfirm(List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerX()>gameX(w,h,.52f) && b.centerX()<gameX(w,h,.75f)
+                && b.centerY()>h*.58f && b.centerY()<h*.72f
+                && line.getText().replaceAll("\\s+","").equals("확인")) return b;
+        }
+        return null;
     }
     private boolean hasResultCard(List<Text.Line> lines,int w,int h) {
         int count=0;
