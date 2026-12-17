@@ -357,12 +357,13 @@ final class AutoPilot {
                 return confirm!=null ? new Decision("초기화 확인",confirm,false,false,false)
                     : gamePoint("초기화 확인 버튼",w,h,.605f,.655f);
             }
-            if(stage==10 && s.contains("google") && s.contains("hive") && s.contains("apple")
-                && compactText.contains("계정초기화") && !compactText.contains("스카우트"))
-                return tap(lines,"계정 초기화","게임 설정 · 계정 초기화",w,h);
-            if(stage==10 && compactText.contains("게임설정") && compactText.contains("계정")
-                && !compactText.contains("퀵메뉴") && !compactText.contains("스카우트"))
-                return tap(lines,"계정","게임 설정 · 계정",w,h);
+            if(stage==10 && s.contains("google") && s.contains("hive")
+                && (compactText.contains("게임초기화") || compactText.contains("계정초기화")))
+                return gamePoint("계정 탭 · 게임 초기화",w,h,.415f,.737f);
+            if(stage==10 && compactText.contains("게임설정") && !s.contains("google")
+                && !compactText.contains("퀵메뉴"))
+                return gamePoint("게임 설정 · 계정 탭",w,h,.716f,.16f);
+
         }
         if (s.contains("team select") || s.contains("구단주가 될 팀을 고르세요")
             || (s.contains("두산 베어스") && s.contains("선수 라인업"))) {
