@@ -349,7 +349,14 @@ final class AutoPilot {
                 || (compactText.contains("계정초기화") && compactText.contains("초기화진행") && compactText.contains("구매"));
             if(resetEntry || resetWarning) {
                 if(stage<10)return stop("초기화 전 결과 판정 기록 없음");
-                if(resetEntry && (compactText.contains("키를입력") || compactText.contains("입력하세요"))) {
+                boolean filled=false;
+                if(resetEntry) for(Text.Line line:lines) {
+                    Rect box=line.getBoundingBox();
+                    if(box!=null && box.centerY()>h*.45f && box.centerY()<h*.50f
+                        && line.getText().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]","").contains("COM2USPROBASEBALL"))
+                        filled=true;
+                }
+                if(resetEntry && !filled) {
                     // Service focuses the gray field and enters the required phrase.
                     return new Decision("초기화 입력칸 · COM2US PROBASEBALL 입력",null,false,false,true);
                 }
@@ -360,9 +367,12 @@ final class AutoPilot {
             if(stage==10 && s.contains("google") && s.contains("hive")
                 && (compactText.contains("게임초기화") || compactText.contains("계정초기화")))
                 return gamePoint("계정 탭 · 게임 초기화",w,h,.415f,.737f);
-            if(stage==10 && compactText.contains("게임설정") && !s.contains("google")
-                && !compactText.contains("퀵메뉴"))
-                return gamePoint("게임 설정 · 계정 탭",w,h,.716f,.16f);
+            if(stage==10 && compactText.contains("게임설정") && !compactText.contains("퀵메뉴")) {
+                if(compactText.contains("사운드") || compactText.contains("그래픽"))
+                    return gamePoint("게임 설정 · 계정 탭",w,h,.716f,.16f);
+                if(compactText.contains("도감") || compactText.contains("포지션특훈"))
+                    return gamePoint("구단 관리 · 게임 설정",w,h,.865f,.875f);
+            }
 
         }
         if (s.contains("team select") || s.contains("구단주가 될 팀을 고르세요")
