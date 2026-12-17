@@ -1198,14 +1198,14 @@ final class AutoPilot {
                 if(r>150 && g>115 && b<140 && r-b>45 && g-b>35)gold++;
                 if(r>145 && b>95 && r>g*1.4f && b>g*1.2f)pink++;
             }
-        boolean concept=false,year=false;
+        boolean concept=false,year=false, namedConcept=false;
         if(lines!=null)for(Text.Line line:lines) {
             Rect box=line.getBoundingBox();
             if(box==null || Math.abs(box.centerX()-cx)>rx
                 || box.centerY()<cy-h*.015f || box.centerY()>cy+h*.070f)continue;
             String t=line.getText().replaceAll("\\s+","").toLowerCase(Locale.ROOT);
             if(t.contains("시그니처")||t.contains("골든글러브")||t.contains("국가대표"))return -2;
-            for(String key:IMPACT_CONCEPTS)if(t.contains(key))concept=true;
+            for(String key:IMPACT_CONCEPTS)if(t.contains(key)) {concept=true;namedConcept=true;}
             if(t.contains("임팩트")||t.contains("impact"))concept=true;
             if(t.matches(".*(?:['’]\\d{2}|(?:19|20)\\d{2}).*")||t.contains("season")||t.contains("live"))year=true;
         }
@@ -1216,6 +1216,8 @@ final class AutoPilot {
         // A recognized Impact concept on the card name strip is direct evidence.
         // Gold stars alone are shared with ordinary cards.
         if(concept && !year && (goldStars || green*100>=total*3))return 1;
+        // Named Impact concepts may remain readable when the artwork is dark.
+        if(namedConcept && !year && !goldStars && !broadLime)return 1;
         if(concept && !year)return -1;
         if(broadLime && goldStars && !year)return 1;
         // Don't promote a weak green patch, nor use a possibly Impact-looking card
