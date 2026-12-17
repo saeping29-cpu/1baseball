@@ -223,7 +223,7 @@ final class AutoPilot {
             if(activePitcherTab(image,w,h)) lineupSwapStep=4;
             else if(activeBatterTab(image,w,h)) lineupSwapStep=1;
             reserveTapSent=false;reserveCardChosen=false;reservePreviewBefore=null;
-            if(lineupReplaceTapAt>=0 && now-lineupReplaceTapAt<900)
+            if(lineupReplaceTapAt>=0 && now-lineupReplaceTapAt<650)
                 return wait("선수 교체 화면 전환 대기");
             lineupReplaceTapAt=now;
             return lineupReplace!=null ? new Decision("선택 선수 · 교체 버튼",lineupReplace,false,false,false)
@@ -252,10 +252,10 @@ final class AutoPilot {
                     : gamePoint("선택 반영 · 하단 교체 버튼",w,h,.50f,.906f);
             }
             if(reserveCardChosen) {
-                if(t-replacementActionAt<1500) return wait("교체 후 화면 전환 대기");
+                if(t-replacementActionAt<900) return wait("교체 후 화면 전환 대기");
                 reserveCardChosen=false;reserveTapSent=false;
             }
-            if(reserveTapSent && t-replacementActionAt<1300)return wait("보관 카드 터치 반영 대기");
+            if(reserveTapSent && t-replacementActionAt<850)return wait("보관 카드 터치 반영 대기");
             for(int col=0;col<9;col++) {
                 float gx=.054f+col*.111f;
                 int cx=gameX(w,h,gx),cy=Math.round(h*.624f);
@@ -319,7 +319,7 @@ final class AutoPilot {
             lineupSwapStep=pitcher?4:1;
             if(compactText.contains("상세정보") && compactText.contains("선수관리") && compactText.contains("교체"))
                 return gamePoint("임팩트 선수 교체 메뉴 열기",w,h,.853f,.903f);
-            if(now-lineupCardTapAt<1500)return wait("선수 카드 메뉴 전환 대기");
+            if(now-lineupCardTapAt<850)return wait("선수 카드 메뉴 전환 대기");
             lineupCardTapAt=now;
             lineupCardBefore=swapFingerprint(image,w,h,gx,gy,.035f,.045f);
             return gamePoint(wanted+" 임팩트 카드 중앙 터치",w,h,gx,gy);
