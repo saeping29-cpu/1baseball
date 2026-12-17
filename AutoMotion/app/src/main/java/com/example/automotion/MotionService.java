@@ -158,8 +158,7 @@ public class MotionService extends AccessibilityService {
                     if(decision.wait) {copy.recycle();handler.postDelayed(() -> scanPilot(token),450);return;}
                     if(decision.resetText) {
                         copy.recycle();
-                        if(!setResetText()) pilotPause("초기화 입력칸을 찾지 못함");
-                        else handler.postDelayed(() -> scanPilot(token),500);
+                        focusResetField(token);
                         return;
                     }
                     if(decision.tap==null) {copy.recycle();pilotPause("터치 위치 없음");return;}
@@ -245,6 +244,32 @@ public class MotionService extends AccessibilityService {
                 },handler)) pilotPause("재시도 터치 실행 실패");
             }
         });
+    }
+    private void focusResetField(int token) {
+        android.graphics.Point screen=new android.graphics.Point();
+        windows.getDefaultDisplay().getRealSize(screen);
+        // Gray field in the centered reset dialog (reference y=436/922).
+        int x=screen.x/2, y=Math.round(screen.y*.473f);
+        Path path=new Path();path.moveTo(x,y);
+        GestureDescription gesture=new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path,0,90)).build();
+        if(!dispatchGesture(gesture,new GestureResultCallback(){
+            @Override public void onCompleted(GestureDescription g) {
+                handler.postDelayed(() -> {
+                    if(pilot==null || token!=pilotToken)return;
+                    boolean filled=setResetText();
+                    if(!filled) {
+                        android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+                        if(pilotStatus!=null)pilotStatus.setText("입력칸을 열었어. 키보드 입력 상태 확인 필요");
+                        pilotPause("게임 입력칸이 접근성 입력을 지원하지 않음 · 직접 문구 입력 필요");
+                        return;
+                    }
+                    scanPilot(token);
+                },500);
+            }
+            @Override public void onCancelled(GestureDescription g) {pilotPause("초기화 입력칸 터치 취소");}
+        },handler)) pilotPause("초기화 입력칸 터치 실패");
     }
     private boolean setResetText() {
         AccessibilityNodeInfo root=getRootInActiveWindow();
@@ -370,6 +395,13 @@ public class MotionService extends AccessibilityService {
 
     @Override protected void onServiceConnected() {
         instance = this;
+        if(Build.VERSION.SDK_INT>=33) {
+            android.accessibilityservice.AccessibilityServiceInfo info=getServiceInfo();
+            if(info!=null) {
+                info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR;
+                setServiceInfo(info);
+            }
+        }
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
