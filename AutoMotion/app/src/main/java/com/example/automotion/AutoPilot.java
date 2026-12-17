@@ -1213,11 +1213,14 @@ final class AutoPilot {
         boolean goldStars=starTotal>0 && gold*100>=starTotal*9;
         boolean broadLime=green*100>=total*8 && bands[0]*100>=total*3
             && bands[1]*100>=total*2 && left*100>=total && right*100>=total;
+        // A recognized Impact concept on the card name strip is direct evidence.
+        // Gold stars alone are shared with ordinary cards.
         if(concept && !year && (goldStars || green*100>=total*3))return 1;
+        if(concept && !year)return -1;
         if(broadLime && goldStars && !year)return 1;
         // Don't promote a weak green patch, nor use a possibly Impact-looking card
         // as an ordinary material. Explicit season/year can safely disambiguate.
-        if(year && !broadLime)return 0;
+        if(year && !broadLime && !concept)return 0;
         if(goldStars && green*100>=total*4)return -1;
         if(broadLime || green*100>=total*8 || concept)return -1;
         return 0;
