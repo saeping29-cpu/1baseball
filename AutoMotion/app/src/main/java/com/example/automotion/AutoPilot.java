@@ -1321,10 +1321,12 @@ final class AutoPilot {
             && left>0 && right>0;
         if(broadLime && goldStars)return 1;
         if(name && !year && distributedLime && goldStars)return 1;
-        // A name without a year alone is insufficient: OCR can miss a year.
-        if(broadLime || distributedLime || (goldStars && !year && name))return -1;
-        if(year)return 0;
-        return -1;
+        // Ordinary cards can have gold stars or a green uniform. Require
+        // distributed card-frame color before treating them as possible Impact.
+        if(broadLime || (distributedLime && goldStars && !year))return -1;
+        if(year || name || regularStars(image,w,h,cx,cy)>0)return 0;
+        // Unreadable tiles without Impact-frame evidence are not Impact.
+        return 0;
     }
     private int impactGreenPixels(Bitmap image,int w,int h,int cx,int cy) {
         int green=0;
