@@ -274,7 +274,26 @@ final class AutoPilot {
             if(pitcher==batter)return wait("현재 라인업 탭 재확인");
             float gx=pitcher?.695f:.568f,gy=pitcher?.465f:.36f;
             String wanted=pitcher?LINEUP_PITCHER:LINEUP_IMPACT;
-            int starterGrade=comboTileGrade(image,null,w,h,gameX(w,h,gx),Math.round(h*gy));
+            // After a replacement, verify the actual lineup card changed before
+            // classifying it again. The thumbnail may have no readable year.
+            if(reserveCardChosen && lineupCardBefore!=null) {
+                int[] current=swapFingerprint(image,w,h,gx,gy,.035f,.045f);
+                if(swapDifference(lineupCardBefore,current)>=12) {
+                    if(++swapStableFrames<2)return wait("교체된 라인업 카드 재확인");
+                    reserveCardChosen=false;reserveTapSent=false;
+                    reservePreviewBefore=null;lineupCardBefore=null;swapStableFrames=0;
+                    if(!pitcher) {
+                        lineupSwapStep=3;pitcherTabPending=true;
+                        return gamePoint("타자 교체 완료 · 투수 탭으로 이동",w,h,.375f,.086f);
+                    }
+                    lineupSwapStep=5;pitcherTabPending=false;
+                    return gamePoint("투수 교체 완료 · 구단 관리",w,h,.90f,.965f);
+                }
+                if(android.os.SystemClock.elapsedRealtime()-replacementActionAt<3000)
+                    return wait("교체 결과 반영 대기");
+                reserveCardChosen=false;reserveTapSent=false;lineupCardBefore=null;
+            }
+            int starterGrade=comboTileGrade(image,lines,w,h,gameX(w,h,gx),Math.round(h*gy));
             if(starterGrade<0) return wait("라인업 임팩트 여부 재판독");
             boolean impact=starterGrade==1;
             // Resuming automation mid-lineup must recover from the actual active tab.
@@ -297,6 +316,7 @@ final class AutoPilot {
                 return gamePoint("임팩트 선수 교체 메뉴 열기",w,h,.853f,.903f);
             if(now-lineupCardTapAt<1500)return wait("선수 카드 메뉴 전환 대기");
             lineupCardTapAt=now;
+            lineupCardBefore=swapFingerprint(image,w,h,gx,gy,.035f,.045f);
             return gamePoint(wanted+" 임팩트 카드 중앙 터치",w,h,gx,gy);
         }
         if(compactText.contains("새로운출석시작")) {
