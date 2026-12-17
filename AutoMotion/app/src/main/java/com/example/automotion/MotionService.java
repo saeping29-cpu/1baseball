@@ -253,6 +253,8 @@ public class MotionService extends AccessibilityService {
     }
     private boolean fillResetField(AccessibilityNodeInfo node) {
         if(node.isEditable()) {
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             android.os.Bundle args=new android.os.Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"COM2US PROBASEBALL");
             return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
