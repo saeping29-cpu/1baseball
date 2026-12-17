@@ -83,6 +83,7 @@ final class AutoPilot {
     private boolean premiumScoutEntered;
     private boolean premiumScoutBottomReached;
     private boolean scoutRevealCardChosen;
+    private long scoutAnimationAt = -1;
     private int comboMissingImpactFrames;
 
     private boolean comboUncertainImpactSeen;
@@ -121,7 +122,22 @@ final class AutoPilot {
         }
         String s = body.toString().toLowerCase(Locale.ROOT);
         String compactText=s.replaceAll("\\s+","");
-        // A combination screen may mention reset in its help text or OCR noise.
+        // Only arm this shortcut immediately after a scout draw.
+        if(scoutAnimationAt>=0) {
+            long elapsed=android.os.SystemClock.elapsedRealtime()-scoutAnimationAt;
+            if(elapsed>10000 || compactText.contains("공유하기") || hasResultCard(lines,w,h)) {
+                scoutAnimationAt=-1;
+            } else if(elapsed>=1000 && !compactText.contains("스카우트")
+                && !compactText.contains("구매") && !compactText.contains("확인")
+                && !compactText.contains("초기화") && !compactText.contains("조합")) {
+                Rect light=scoutBrightSpot(image,w,h);
+                if(light!=null) {
+                    scoutAnimationAt=-1;
+                    return new Decision("스카우트 강한 빛 · 1회 터치",light,false,false,false);
+                }
+            }
+        }
+
         // Do not interpret such text as an account-reset dialog.
         boolean comboScreen=(compactText.contains("조합하기") && (compactText.contains("조합확률")
             || compactText.contains("보관선수") || compactText.contains("추가효과")))
@@ -399,7 +415,7 @@ final class AutoPilot {
             batterCardChosen=false; pitcherCardChosen=false; playerDetailSelected=false;
             reserveCardChosen=false; reserveTapSent=false; reservePreviewBefore=null; lineupCardBefore=null;
             swapStableFrames=0; replacementActionAt=0; pitcherTabPending=false;
-            scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0; scoutRevealCardChosen=false;
+            scoutTenDone=false; scoutFreeDone=0; scoutScrollCount=0; scoutRevealCardChosen=false; scoutAnimationAt=-1;
             comboCount=0; comboAwaitingResult=false; protectionDeselected=false; comboStarted=false;
             comboMissingImpactFrames=0;
             comboUncertainImpactSeen=false;
@@ -534,8 +550,10 @@ final class AutoPilot {
             && (lineupSwapStep==1 || lineupSwapStep==4)) {
             return gamePoint("선택한 임팩트 선수 교체 열기",w,h,.853f,.903f);
         }
-        if (s.contains("구매") && s.contains("확인"))
+        if (s.contains("구매") && s.contains("확인")) {
+            if(scoutAnimationAt>=0) scoutAnimationAt=android.os.SystemClock.elapsedRealtime();
             return tapAt(lines,"확인","스카우트 구매 확인",w,h,.61f,.74f);
+        }
         if ((lineupSwapStep==5 || lineupSwapStep==6) && compactText.contains("구단관리")
             && compactText.contains("조합") && !compactText.contains("퀵메뉴")) {
             swapDone=true; lineupSwapStep=7;
@@ -681,6 +699,7 @@ final class AutoPilot {
                 // Only the purple purchase button, never the 10-draw promotional caption.
                 if(!purpleScoutButton(image,w,h,.50f,.81f)) return wait("고급 스카우트 10회 구매 버튼 위치 확인");
                 scoutTenDone=true;
+                scoutAnimationAt=android.os.SystemClock.elapsedRealtime();
                 return gamePoint("고급 스카우트 10회 구매",w,h,.50f,.81f);
             }
             if(scoutFreeDone<2) {
@@ -694,6 +713,7 @@ final class AutoPilot {
                 }
                 if(free!=null) {
                     scoutFreeDone++;
+                    scoutAnimationAt=android.os.SystemClock.elapsedRealtime();
                     return new Decision("고급 스카우트 무료 "+scoutFreeDone+"/2",free,false,false,false);
                 }
             }
@@ -862,6 +882,29 @@ final class AutoPilot {
         // Reference 2000x1200: x=730, y=912 -> 360. Existing scout purchase taps unchanged.
         int x=gameX(w,h,.25f);
         return new Decision(message,new Rect(x,Math.round(h*.76f),x,Math.round(h*.30f)),false,false,false,true);
+    }
+    private Rect scoutBrightSpot(Bitmap image,int w,int h) {
+        // Sample tiles in the game viewport, looking for a concentrated flash.
+        int best=0,bx=0,by=0;
+        int tile=Math.max(12,Math.round(h*.10f));
+        for(int cy=Math.round(h*.22f);cy<=h*.74f;cy+=tile/2) {
+            for(int cx=gameX(w,h,.15f);cx<=gameX(w,h,.85f);cx+=tile/2) {
+                int bright=0,total=0;
+                for(int dy=-tile/2;dy<tile/2;dy+=4)
+                    for(int dx=-tile/2;dx<tile/2;dx+=4) {
+                        int x=cx+dx,y=cy+dy;
+                        if(x<gameX(w,h,.04f)||x>=gameX(w,h,.96f)||y<0||y>=h)continue;
+                        int p=image.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                        total++;
+                        if(Math.min(r,Math.min(g,b))>=205)bright++;
+                    }
+                if(total>0 && bright*100/total>best) {
+                    best=bright*100/total;bx=cx;by=cy;
+                }
+            }
+        }
+        if(best<65)return null;
+        return new Rect(bx,by,bx+1,by+1);
     }
     private boolean purpleScoutButton(Bitmap image,int w,int h,float gx,float gy) {
         int cx=gameX(w,h,gx),cy=Math.round(h*gy),purple=0,total=0;
