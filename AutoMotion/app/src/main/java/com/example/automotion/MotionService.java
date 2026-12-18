@@ -112,7 +112,12 @@ public class MotionService extends AccessibilityService {
 
     public void startAutoPilot() {
         stop();
-        pilot = new AutoPilot();
+        boolean phone=getSharedPreferences("device_mode",MODE_PRIVATE).getBoolean("phone",false);
+        android.graphics.Point displaySize=new android.graphics.Point();
+        windows.getDefaultDisplay().getRealSize(displaySize);
+        float oneCmPixels=getResources().getDisplayMetrics().ydpi/2.54f;
+        float quickOffset=phone ? oneCmPixels/Math.max(1,displaySize.y) : 0f;
+        pilot = new AutoPilot(quickOffset);
         pilotHistory.clear();
         int token = ++pilotToken;
         LinearLayout controls = new LinearLayout(this);
