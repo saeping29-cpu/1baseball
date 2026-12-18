@@ -32,6 +32,10 @@ final class AutoPilot {
     private final com.google.mlkit.vision.text.TextRecognizer reader =
         TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
     void close() { reader.close(); }
+    private final float quickOffsetFraction;
+    AutoPilot(float quickOffsetFraction) {
+        this.quickOffsetFraction=quickOffsetFraction;
+    }
     private int stage = 0;
     private int sameScreen = 0;
     private String previous = "";
@@ -704,7 +708,7 @@ final class AutoPilot {
             return tap(lines,"홈 메뉴","홈으로 이동",w,h);
         }
         if(scoutDone && (compactText.contains("프리미엄스카우트") || compactText.contains("선수스카우트")))
-            return gamePoint("스카우트 완료 · 상단 퀵 메뉴",w,h,.56f,.0325f);
+            return gamePoint("스카우트 완료 · 상단 퀵 메뉴",w,h,.56f,.0325f+quickOffsetFraction);
         Rect close=closeMark(lines,w,h);
         if(close!=null) {
             return new Decision("닫기 X",close,false,false,false);
@@ -755,7 +759,7 @@ final class AutoPilot {
                 }
             }
             scoutDone=true;
-            return gamePoint("스카우트 종료 · 상단 퀵 메뉴",w,h,.56f,.0325f);
+            return gamePoint("스카우트 종료 · 상단 퀵 메뉴",w,h,.56f,.0325f+quickOffsetFraction);
         }
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
         if(stage==10 && compact.contains("구단관리")) {
@@ -766,7 +770,7 @@ final class AutoPilot {
         if(s.contains("구단 관리") && s.contains("조합") && s.contains("포지션"))
             return gamePoint("구단 관리 · 조합 열기",w,h,.824f,.78f);
         if (scoutDone && !comboStarted && s.contains("스카우트"))
-            return gamePoint("퀵 메뉴 역삼각형 열기",w,h,.56f,.0325f);
+            return gamePoint("퀵 메뉴 역삼각형 열기",w,h,.56f,.0325f+quickOffsetFraction);
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
                 && !s.contains("프리미엄 스카우트"))))
@@ -788,8 +792,8 @@ final class AutoPilot {
         }
         if (s.contains("라인업") && s.contains("스카우트")) {
             if(stage==10) return point("초기화 메뉴 열기",w,h,.025f,.08f);
-            if(scoutDone && !swapDone) return gamePoint("퀵 메뉴 역삼각형 · 라인업 교체",w,h,.56f,.0325f);
-            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 역삼각형 · 임팩트 조합",w,h,.56f,.0325f);
+            if(scoutDone && !swapDone) return gamePoint("퀵 메뉴 역삼각형 · 라인업 교체",w,h,.56f,.0325f+quickOffsetFraction);
+            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 역삼각형 · 임팩트 조합",w,h,.56f,.0325f+quickOffsetFraction);
             if(!scoutDone) return tap(lines,"스카우트","스카우트 열기",w,h);
             if(!swapDone) return tap(lines,"라인업","라인업 열기",w,h);
             return tap(lines,"선수 관리","조합 메뉴 열기",w,h);
