@@ -73,6 +73,20 @@ public class MainActivity extends Activity {
         TextView pilotHint = new TextView(this);
         pilotHint.setText("화면 판단 자동 진행: 출석 보상은 건너뛰고 프리미엄 스카우트로 이동합니다. 라인업에서 오명진(타자)과 김택연(투수)을 이름으로 확인해 선택하고 X로 닫은 뒤 교체를 진행합니다. 조합은 임팩트 카드 먼저, 일반 카드 2장 다음, 보호권 적용 순서입니다. 일시적 캡처 실패는 자동 중단하지 않고 재시도합니다.");
         box.addView(pilotHint);
+        android.widget.RadioGroup deviceMode=new android.widget.RadioGroup(this);
+        android.widget.RadioButton tabletMode=new android.widget.RadioButton(this);
+        tabletMode.setId(View.generateViewId());
+        tabletMode.setText("태블릿 버전");
+        android.widget.RadioButton phoneMode=new android.widget.RadioButton(this);
+        phoneMode.setId(View.generateViewId());
+        phoneMode.setText("스마트폰 버전 · 퀵 버튼 약 1cm 아래");
+        deviceMode.addView(tabletMode);
+        deviceMode.addView(phoneMode);
+        deviceMode.check(getSharedPreferences("device_mode",MODE_PRIVATE).getBoolean("phone",false)
+            ? phoneMode.getId() : tabletMode.getId());
+        deviceMode.setOnCheckedChangeListener((group,id) ->
+            getSharedPreferences("device_mode",MODE_PRIVATE).edit().putBoolean("phone",id==phoneMode.getId()).apply());
+        box.addView(deviceMode);
         add(box, "화면 판단 자동 진행 (실험)", v -> {
             MotionService service = MotionService.instance;
             if (service == null) { toast("먼저 접근성 서비스를 켜세요."); return; }
