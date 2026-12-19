@@ -223,7 +223,8 @@ final class AutoPilot {
         Rect lineupReplace=replaceButton(lines,w,h,true);
         boolean panelLabels=compactText.contains("상세정보") && compactText.contains("선수관리");
         boolean lineupTabVisible=activeBatterTab(image,w,h)||activePitcherTab(image,w,h);
-        if(!replacementScreen && !comboScreen &&
+        if(!replacementScreen && !comboScreen && !(reserveCardChosen && lineupCardBefore!=null)
+            && !pitcherTabPending && lineupSwapStep!=5 && lineupSwapStep!=6 &&
             ((lineupReplace!=null && panelLabels) ||
              (lineupActionPanel(image,w,h) && (lineupScreen || lineupTabVisible || panelLabels)))) {
             if(activePitcherTab(image,w,h)) lineupSwapStep=4;
@@ -278,11 +279,23 @@ final class AutoPilot {
             return tapAt(lines,"확인","선수 교체 확인",w,h,.61f,.74f);
         }
         if (lineupScreen && !compactText.contains("퀵메뉴")) {
+            if(pitcherTabPending && !activePitcherTab(image,w,h)) {
+                if(now-lineupCardTapAt<1200)return wait("투수 탭 전환 확인");
+                lineupCardTapAt=now;
+                return gamePoint("타자 교체 후 투수 탭 이동",w,h,.375f,.086f);
+            }
+            if(pitcherTabPending && activePitcherTab(image,w,h)) {
+                pitcherTabPending=false;lineupSwapStep=4;
+            }
             if(compactText.contains("변경사항을저장"))
                 return gamePoint("라인업 저장 확인",w,h,.60f,.627f);
             boolean pitcher=activePitcherTab(image,w,h);
             boolean batter=activeBatterTab(image,w,h);
-            if(pitcher==batter)return wait("현재 라인업 탭 재확인");
+            if(pitcher==batter) {
+                if(lineupSwapStep==5 || lineupSwapStep==6)
+                    return gamePoint("투수 교체 후 구단 관리 이동",w,h,.90f,.965f);
+                return wait("현재 라인업 탭 재확인");
+            }
             float gx=pitcher?.695f:.568f,gy=pitcher?.465f:.36f;
             String wanted=pitcher?LINEUP_PITCHER:LINEUP_IMPACT;
             // After a replacement, verify the actual lineup card changed before
@@ -294,7 +307,7 @@ final class AutoPilot {
                     reserveCardChosen=false;reserveTapSent=false;
                     reservePreviewBefore=null;lineupCardBefore=null;swapStableFrames=0;
                     if(!pitcher) {
-                        lineupSwapStep=3;pitcherTabPending=true;
+                        lineupSwapStep=3;pitcherTabPending=true;lineupCardTapAt=now;
                         return gamePoint("타자 교체 완료 · 투수 탭으로 이동",w,h,.375f,.086f);
                     }
                     lineupSwapStep=5;pitcherTabPending=false;
@@ -315,7 +328,7 @@ final class AutoPilot {
                 reserveCardChosen=false;reserveTapSent=false;reservePreviewBefore=null;
                 lineupCardBefore=null;swapStableFrames=0;
                 if(!pitcher) {
-                    lineupSwapStep=3;pitcherTabPending=true;
+                    lineupSwapStep=3;pitcherTabPending=true;lineupCardTapAt=now;
                     return gamePoint("타자 교체 완료 · 투수 탭으로 이동",w,h,.375f,.086f);
                 }
                 lineupSwapStep=5;pitcherTabPending=false;
@@ -583,7 +596,7 @@ final class AutoPilot {
         // Result and destructive-reset guards above retain priority.
         if(!compactText.contains("초기화") && !compactText.contains("조합확률")
             && !compactText.contains("공유하기") && !compactText.contains("보호아이템선택")
-            && !comboAwaitingResult && !hasResultCard(lines,w,h)) {
+            && !comboScreen && !comboAwaitingResult && !hasResultCard(lines,w,h)) {
             Rect confirm=null;
             for(Text.Line line:lines) {
                 Rect b=line.getBoundingBox();
@@ -604,7 +617,7 @@ final class AutoPilot {
         if ((lineupSwapStep==5 || lineupSwapStep==6) && compactText.contains("구단관리")
             && compactText.contains("조합") && !compactText.contains("퀵메뉴")) {
             swapDone=true; lineupSwapStep=7;
-            return tapAt(lines,"조합","구단 관리 · 조합 열기",w,h,.675f,.78f);
+            return gamePoint("구단 관리 · 조합 열기",w,h,.824f,.78f);
         }
         if (comboScreen) {
             if(stage==10) return tap(lines,"뒤로가기","초기화 메뉴로 이동",w,h);
@@ -651,7 +664,12 @@ final class AutoPilot {
             if(selected>=3) {
                 comboExpected=0;comboPositions.clear();
                 comboAwaitingResult=true;comboActionAt=now;
-                return tapAt(lines,"조합하기","일반 카드 2장 + 임팩트 카드 1장 조합",w,h,.62f,.95f);
+                Rect action=comboActionButton(image,lines,w,h);
+                if(action==null) {
+                    comboAwaitingResult=false;
+                    return wait("조합하기 버튼 위치 확인");
+                }
+                return new Decision("일반 카드 2장 + 임팩트 카드 1장 조합",action,false,false,false);
             }
             // User requested visible inventory only: never scroll or rewind.
             // nextComboCard ranks ordinary 1–3, then 4, then 5 stars in one pass.
@@ -706,14 +724,20 @@ final class AutoPilot {
         // Quick navigation must outrank generic close and scout handlers.
         if (compactText.contains("퀵메뉴")) {
             if(stage==10) return tapFirst(lines,new String[]{"구단 관리","계정"},"구단 관리 · 계정 이동",w,h);
-            if(scoutDone && !swapDone && lineupSwapStep>=5) return tap(lines,"구단 관리","구단 관리 이동",w,h);
-            if(scoutDone && !swapDone) return tap(lines,"라인업","라인업 교체 메뉴 열기",w,h);
-            if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 · 조합 열기",w,h,.683f,.605f);
+            if(scoutDone && !swapDone && lineupSwapStep>=5)
+                return menuButton(lines,w,h,"구단관리","구단 관리 이동");
+            if(scoutDone && !swapDone) return menuButton(lines,w,h,"라인업","라인업 교체 메뉴 열기");
+            if(scoutDone && !comboStarted) return menuButton(lines,w,h,"조합","퀵 메뉴 · 조합 열기");
             if(scoutDone) return wait("스카우트 완료 · 홈 이동 금지");
             return tap(lines,"홈 메뉴","홈으로 이동",w,h);
         }
         if(scoutDone && (compactText.contains("프리미엄스카우트") || compactText.contains("선수스카우트")))
             return gamePoint("스카우트 완료 · 상단 퀵 메뉴",w,h,.56f,quickY(h));
+        if(scoutDone && swapDone && !comboStarted && !comboScreen
+            && compactText.contains("구단관리") && compactText.contains("조합")
+            && compactText.contains("포지션")) {
+            return gamePoint("구단 관리 · 조합 버튼 열기",w,h,.824f,.78f);
+        }
         Rect close=closeMark(image,lines,w,h);
         if(close!=null) {
             return new Decision("닫기 X",close,false,false,false);
@@ -1028,6 +1052,28 @@ final class AutoPilot {
                 && b.centerX()<gameX(w,h,.68f) && line.getText().replaceAll("\\s+","").contains(label))return true;
         }
         return false;
+    }
+    private Decision menuButton(List<Text.Line> lines,int w,int h,String label,String message) {
+        Rect found=null;
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b==null || b.centerY()<h*.15f || b.centerY()>h*.92f
+                || b.centerX()<gameX(w,h,.08f) || b.centerX()>gameX(w,h,.95f))continue;
+            if(!line.getText().replaceAll("\\s+","").equals(label))continue;
+            if(found!=null)return wait(message+" · 메뉴 위치 재확인");
+            found=b;
+        }
+        return found==null ? wait(message+" · 메뉴 버튼 판독 대기")
+            : new Decision(message,found,false,false,false);
+    }
+    private Rect comboActionButton(Bitmap image,List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerY()>=h*.84f && b.centerY()<=h*.99f
+                && b.centerX()>=gameX(w,h,.38f) && b.centerX()<=gameX(w,h,.85f)
+                && line.getText().replaceAll("\\s+","").equals("조합하기"))return b;
+        }
+        return null;
     }
     private Rect replaceButton(List<Text.Line> lines,int w,int h,boolean rightSide) {
         for(Text.Line line:lines) {
