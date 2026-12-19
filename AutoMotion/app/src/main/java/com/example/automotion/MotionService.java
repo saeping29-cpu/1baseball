@@ -167,7 +167,15 @@ public class MotionService extends AccessibilityService {
                     else {
                         // Switch actions are non-idempotent: an unchanged whole-screen
                         // fingerprint must NEVER cause a second toggle.
-                        boolean retryTap=!(decision.message.contains("선호 구단 제외")
+                        boolean retryTap=!(decision.message.contains("구매")
+                            || decision.message.contains("초기화")
+                            || decision.message.contains("조합")
+                            || decision.message.contains("보호권")
+                            || decision.message.contains("확인")
+                            || decision.message.contains("무료")
+                            || decision.message.contains("카드 선택")
+                            || decision.message.contains("선택")
+                            || decision.message.contains("선호 구단 제외")
                             || decision.message.contains("카드 선택")
                             || (decision.message.contains("선택") && !decision.message.contains("확인")));
                         tapPilot(decision.tap,token,copy,retryTap);copy.recycle();
