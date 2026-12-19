@@ -81,6 +81,9 @@ final class AutoPilot {
     private boolean attendanceSkipped;
     private boolean attendanceClaimed;
     private boolean attendanceRewardOpened;
+    private int attendanceOpenAttempts;
+    private long attendanceOpenAt;
+    private long attendanceRewardAt;
     private int attendanceCloseAttempts;
     private boolean premiumScoutEntered;
     private boolean premiumScoutBottomReached;
@@ -324,10 +327,10 @@ final class AutoPilot {
             lineupCardBefore=swapFingerprint(image,w,h,gx,gy,.035f,.045f);
             return gamePoint(wanted+" 임팩트 카드 중앙 터치",w,h,gx,gy);
         }
-        if(compactText.contains("새로운출석시작")) {
-            Rect confirm=attendanceDialogConfirm(lines,w,h);
+        if(compactText.contains("새로운출석시작") && attendanceAlertTitle(lines,w,h)) {
+            Rect confirm=attendancePopupConfirm(lines,w,h);
             if(confirm!=null)return new Decision("새로운 출석 시작 확인",confirm,false,false,false);
-            return gamePoint("새로운 출석 시작 확인",w,h,.50f,.627f);
+            return wait("새로운 출석 알림 확인 버튼 대기");
         }
         // A reward dialog can retain the attendance calendar text behind it.
         // Prioritize the actual confirmation button over selecting day one again.
@@ -336,10 +339,11 @@ final class AutoPilot {
             boolean attendanceContext=attendanceRewardOpened ||
                 compactText.contains("출석체크") || compactText.contains("출석보상");
             if(attendanceContext) {
-                Rect confirmation=attendanceDialogConfirm(lines,w,h);
-                boolean rewardText=compactText.contains("획득") || compactText.contains("수령")
-                    || compactText.contains("보상");
-                if(confirmation!=null && (attendanceRewardOpened || rewardText)) {
+                Rect confirmation=attendancePopupConfirm(lines,w,h);
+                boolean rewardText=compactText.contains("획득하셨습니다") || compactText.contains("획득했습니다")
+                    || compactText.contains("보상을받았습니다") || compactText.contains("수령했습니다")
+                    || compactText.contains("이미수령") || compactText.contains("이미획득");
+                if(confirmation!=null && rewardText) {
                     attendanceClaimed=true;
                     return new Decision("출석 보상 수령 후 확인 버튼",confirmation,false,false,false);
                 }
@@ -465,6 +469,7 @@ final class AutoPilot {
             protectionSlotOpened=false;
             lineupSwapStep=0;
             attendanceSkipped=false; attendanceClaimed=false; attendanceRewardOpened=false; attendanceCloseAttempts=0;
+            attendanceOpenAttempts=0; attendanceOpenAt=0; attendanceRewardAt=0;
             premiumScoutEntered=false; premiumScoutBottomReached=false;
             teamTapped=true;
             Decision select=tap(lines,"선택","구단 선택 확인",w,h);
@@ -524,32 +529,28 @@ final class AutoPilot {
             attendanceClaimed=true;
             return point("출석 보상 획득 확인",w,h,.50f,.604f);
         }
-        if (compact.contains("출석체크") || (s.contains("출석")
-            && (s.contains("보상") || s.contains("받기") || s.contains("티켓")))) {
-            if(compact.contains("출석체크") && firstAttendanceClaimed(image,w,h)) attendanceClaimed=true;
-            Rect receive=attendanceReceiveButton(lines,w,h);
-            if(receive!=null && !attendanceClaimed) {
-                attendanceRewardOpened=true;
-                return new Decision("출석 보상 받기",receive,false,false,false);
-            }
-            if(compact.contains("수령완료") || compact.contains("받기완료") || compact.contains("출석완료")
-                || compact.contains("보상수령") || compact.contains("획득완료")
-                || compact.contains("이미수령") || compact.contains("이미획득")) attendanceClaimed=true;
-            if(compact.contains("출석체크") && !attendanceClaimed) {
-                if(!attendanceRewardOpened || ++attendanceCloseAttempts>=3) {
-                    attendanceRewardOpened=true; attendanceCloseAttempts=0;
+        if (attendanceCalendar(lines,w,h)) {
+            if(firstAttendanceClaimed(image,w,h)) attendanceClaimed=true;
+            if(!attendanceClaimed) {
+                Rect receive=attendanceReceiveButton(lines,w,h);
+                long t=android.os.SystemClock.elapsedRealtime();
+                if(receive!=null) {
+                    if(attendanceRewardOpened && t-attendanceRewardAt<1800)
+                        return wait("출석 보상 수령 반영 대기");
+                    attendanceRewardOpened=true; attendanceRewardAt=t;
+                    return new Decision("출석 보상 받기",receive,false,false,false);
+                }
+                if(attendanceRewardOpened && t-attendanceRewardAt<1800)
+                    return wait("출석 보상 팝업 대기");
+                if(attendanceCloseAttempts<2) {
+                    attendanceCloseAttempts++; attendanceRewardOpened=true; attendanceRewardAt=t;
                     return gamePoint("신규 출석 첫날 보상 확인",w,h,.303f,.342f);
                 }
-                return wait("출석 보상 팝업 대기");
+                return wait("출석 수령 여부 재확인");
             }
-            if(!attendanceClaimed && (compact.contains("받기") || compact.contains("모두받기") || compact.contains("수령하기"))) {
-                attendanceRewardOpened=true;
-                return tapFirst(lines,new String[]{"모두 받기","받기","수령하기"},"출석 보상 받기",w,h);
-            }
-            if(!attendanceClaimed) return wait("출석 보상 수령 상태 확인 대기");
             attendanceSkipped=true;
             Rect attendanceX=closeMark(lines,w,h);
-            if(attendanceX!=null) return new Decision("출석 보상 완료 후 닫기 X",attendanceX,false,false,false);
+            if(attendanceX!=null) return new Decision("출석 보상 완료 후 닫기",attendanceX,false,false,false);
             return gamePoint("출석 완료 화면 닫기",w,h,.50f,.935f);
         }
         if (s.contains("티켓") && (s.contains("보상") || s.contains("받기") || s.contains("획득")))
@@ -769,12 +770,19 @@ final class AutoPilot {
             return gamePoint("퀵 메뉴 역삼각형 열기",w,h,.56f,quickY(h));
         if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
             || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
-                && !s.contains("프리미엄 스카우트"))))
-            if(!attendanceClaimed) return gamePoint("출석 보상 확인 화면 열기",w,h,.959f,.26f);
-        if (s.contains("스카우트") && (s.contains("커뮤니티") || s.contains("플레이 볼") || s.contains("홈 메뉴")
-            || (attendanceSkipped && !s.contains("선수 스카우트") && !s.contains("고급 스카우트")
-                && !s.contains("프리미엄 스카우트"))))
+                && !s.contains("프리미엄 스카우트")))) {
+            if(!attendanceClaimed && !attendanceSkipped) {
+                long t=android.os.SystemClock.elapsedRealtime();
+                if(attendanceOpenAttempts>0 && t-attendanceOpenAt<1800)
+                    return wait("출석 화면 전환 대기");
+                if(attendanceOpenAttempts<2) {
+                    attendanceOpenAttempts++; attendanceOpenAt=t;
+                    return gamePoint("출석 보상 확인 화면 열기",w,h,.959f,.26f);
+                }
+                attendanceSkipped=true;
+            }
             return tap(lines,"스카우트","스카우트 메뉴 열기",w,h);
+        }
         // Never guess a confirmation coordinate from non-button text.
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
@@ -1129,6 +1137,33 @@ final class AutoPilot {
     private Decision gamePoint(String message,int w,int h,float x,float y) {
         int px=gameX(w,h,x), py=Math.round(h*y);
         return new Decision(message,new Rect(px,py,px+1,py+1),false,false,false);
+    }
+    private boolean attendanceAlertTitle(List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerY()>h*.25f && b.centerY()<h*.48f
+                && b.centerX()>gameX(w,h,.32f) && b.centerX()<gameX(w,h,.68f)
+                && line.getText().replaceAll("\\s+","").equals("알림"))return true;
+        }
+        return false;
+    }
+    private boolean attendanceCalendar(List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerY()<h*.25f && b.centerX()>gameX(w,h,.18f)
+                && b.centerX()<gameX(w,h,.82f)
+                && line.getText().replaceAll("\\s+","").contains("출석체크"))return true;
+        }
+        return false;
+    }
+    private Rect attendancePopupConfirm(List<Text.Line> lines,int w,int h) {
+        for(Text.Line line:lines) {
+            Rect b=line.getBoundingBox();
+            if(b!=null && b.centerX()>gameX(w,h,.32f) && b.centerX()<gameX(w,h,.68f)
+                && b.centerY()>h*.54f && b.centerY()<h*.76f
+                && line.getText().replaceAll("\\s+","").equals("확인"))return b;
+        }
+        return null;
     }
     private Rect attendanceDialogConfirm(List<Text.Line> lines,int w,int h) {
         Rect best=null;
