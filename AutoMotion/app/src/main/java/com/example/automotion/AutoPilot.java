@@ -42,6 +42,7 @@ final class AutoPilot {
     private int comboExpected = 0;
     private boolean scoutDone, swapDone;
     private boolean teamTapped;
+    private long selectionTapAt, revealTapAt;
     private boolean restartPending;
     private long restartTapAt;
     private boolean introductionSkipped;
@@ -329,8 +330,11 @@ final class AutoPilot {
         }
         if(compactText.contains("새로운출석시작") && attendanceAlertTitle(lines,w,h)) {
             Rect confirm=attendancePopupConfirm(lines,w,h);
+            long t=android.os.SystemClock.elapsedRealtime();
+            if(t-attendanceRewardAt<1400) return wait("새로운 출석 알림 전환 대기");
+            attendanceRewardAt=t;
             if(confirm!=null)return new Decision("새로운 출석 시작 확인",confirm,false,false,false);
-            return wait("새로운 출석 알림 확인 버튼 대기");
+            return gamePoint("새로운 출석 시작 확인 위치",w,h,.50f,.628f);
         }
         // A reward dialog can retain the attendance calendar text behind it.
         // Prioritize the actual confirmation button over selecting day one again.
@@ -359,8 +363,9 @@ final class AutoPilot {
             && compactText.contains("선택하기"))
             return gamePoint("스카우트 카드 선택하기",w,h,.50f,.936f);
         if(compactText.contains("원하는카드를선택")) {
-            if(scoutRevealCardChosen) return wait("선택한 카드 화면 전환 대기");
-            scoutRevealCardChosen=true;
+            long t=android.os.SystemClock.elapsedRealtime();
+            if(scoutRevealCardChosen && t-revealTapAt<1600) return wait("선택한 카드 화면 전환 대기");
+            scoutRevealCardChosen=true; revealTapAt=t;
             return gamePoint("스카우트 카드 한 장 선택",w,h,.303f,.465f);
         }
         // These two dialogs have image buttons. OCR can see the dialog text while
@@ -450,7 +455,7 @@ final class AutoPilot {
         }
         if (s.contains("team select") || s.contains("구단주가 될 팀을 고르세요")
             || (s.contains("두산 베어스") && s.contains("선수 라인업"))) {
-            if(teamTapped) return wait("구단 선택 화면 전환 대기");
+            if(teamTapped && now-selectionTapAt<1600) return wait("구단 선택 화면 전환 대기");
             stage=0;
             scoutDone=false; swapDone=false; comboPositions.clear(); comboExpected=0;
             clubConfirmed=false; starterCardChosen=false; impactCardChosen=false;
@@ -471,23 +476,23 @@ final class AutoPilot {
             attendanceSkipped=false; attendanceClaimed=false; attendanceRewardOpened=false; attendanceCloseAttempts=0;
             attendanceOpenAttempts=0; attendanceOpenAt=0; attendanceRewardAt=0;
             premiumScoutEntered=false; premiumScoutBottomReached=false;
-            teamTapped=true;
+            teamTapped=true; selectionTapAt=now;
             Decision select=tap(lines,"선택","구단 선택 확인",w,h);
             return select.stop ? point("구단 선택 확인",w,h,.62f,.875f) : select;
         }
         if ((s.contains("선수 라인업") && (s.contains("선택 구단") || s.contains("두산")))
             || s.contains("구단주가 될 팀을 고르세요")) {
-            if (!clubConfirmed) {
-                clubConfirmed=true;
+            if (!clubConfirmed || now-selectionTapAt>=1600) {
+                clubConfirmed=true; selectionTapAt=now;
                 return tap(lines,"선택","구단 선택 완료",w,h);
             }
             return wait("구단 선택 후 화면 전환 대기");
         }
         if (s.contains("주력 타자") && (s.contains("한 명") || s.contains("선택"))) {
-            if (!batterCardChosen) {
+            if (!batterCardChosen || now-selectionTapAt>=1600) {
                 Rect candidate=playerNamed(lines,w,h,LINEUP_IMPACT);
                 if(candidate==null) return wait(LINEUP_IMPACT+" 주력 타자 카드 찾는 중");
-                batterCardChosen=true;
+                batterCardChosen=true; selectionTapAt=now;
                 return new Decision("주력 타자 오명진 선택",candidate,false,false,false);
             }
             return wait("주력 타자 카드 화면 전환 대기");
@@ -495,10 +500,10 @@ final class AutoPilot {
         if (s.contains("주력 투수") && (s.contains("한 명") || s.contains("선택"))) {
             // The batter's detail page has already been accepted before the pitcher prompt.
             playerDetailSelected=false;
-            if (!pitcherCardChosen) {
+            if (!pitcherCardChosen || now-selectionTapAt>=1600) {
                 Rect candidate=playerNamed(lines,w,h,LINEUP_PITCHER);
                 if(candidate==null) return wait(LINEUP_PITCHER+" 주력 투수 카드 찾는 중");
-                pitcherCardChosen=true;
+                pitcherCardChosen=true; selectionTapAt=now;
                 return new Decision("주력 투수 김택연 선택",candidate,false,false,false);
             }
             return wait("주력 투수 카드 화면 전환 대기");
@@ -509,8 +514,8 @@ final class AutoPilot {
             return point("구단·주력 선수 확인",w,h,.556f,.719f);
         }
         if (!replacementScreen && !lineupScreen && !compactText.contains("교체할선수") && (s.contains("선수정보") || (s.contains("파워") && s.contains("정확") && s.contains("선택")))) {
-            if (!playerDetailSelected) {
-                playerDetailSelected=true;
+            if (!playerDetailSelected || now-selectionTapAt>=1600) {
+                playerDetailSelected=true; selectionTapAt=now;
                 return tapAt(lines,"선택","선수 카드 선택",w,h,.62f,.96f);
             }
             return wait("선수 선택 후 다음 단계 대기");
@@ -542,6 +547,7 @@ final class AutoPilot {
                 }
                 if(attendanceRewardOpened && t-attendanceRewardAt<1800)
                     return wait("출석 보상 팝업 대기");
+                if(attendanceCloseAttempts>=2 && t-attendanceRewardAt>=3000) attendanceCloseAttempts=0;
                 if(attendanceCloseAttempts<2) {
                     attendanceCloseAttempts++; attendanceRewardOpened=true; attendanceRewardAt=t;
                     return gamePoint("신규 출석 첫날 보상 확인",w,h,.303f,.342f);
@@ -759,6 +765,9 @@ final class AutoPilot {
             return gamePoint("스카우트 종료 · 상단 퀵 메뉴",w,h,.56f,quickY(h));
         }
         if (s.contains("확인") && s.contains("보상")) return tap(lines,"확인","보상 확인",w,h);
+        if(stage==10 && compact.contains("게임설정")
+            && (compact.contains("도감") || compact.contains("포지션특훈")))
+            return gamePoint("구단 관리 · 게임 설정",w,h,.865f,.875f);
         if(stage==10 && compact.contains("구단관리")) {
             if(compact.contains("계정초기화")) return tap(lines,"계정 초기화","계정 초기화 열기",w,h);
             if(compact.contains("계정")) return tap(lines,"계정","구단 관리 · 계정",w,h);
@@ -795,7 +804,7 @@ final class AutoPilot {
             return tapAt(lines,"조합","임팩트 조합 화면 복귀",w,h,.80f,.95f);
         }
         if (s.contains("라인업") && s.contains("스카우트")) {
-            if(stage==10) return point("초기화 메뉴 열기",w,h,.025f,.08f);
+            if(stage==10) return gamePoint("초기화 메뉴 열기",w,h,.56f,quickY(h));
             if(scoutDone && !swapDone) return gamePoint("퀵 메뉴 역삼각형 · 라인업 교체",w,h,.56f,quickY(h));
             if(scoutDone && !comboStarted) return gamePoint("퀵 메뉴 역삼각형 · 임팩트 조합",w,h,.56f,quickY(h));
             if(!scoutDone) return tap(lines,"스카우트","스카우트 열기",w,h);
@@ -820,7 +829,7 @@ final class AutoPilot {
         int count=0;
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
-            if(b!=null && b.centerX()>w*.30 && b.centerX()<w*.72 && b.centerY()>h*.05 && b.centerY()<h*.62
+            if(b!=null && b.centerX()>gameX(w,h,.30f) && b.centerX()<gameX(w,h,.72f) && b.centerY()>h*.05 && b.centerY()<h*.62
                 && OVR.matcher(line.getText()).find()) count++;
         }
         return count>=1;
@@ -829,7 +838,7 @@ final class AutoPilot {
         StringBuilder out=new StringBuilder();
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
-            if(b!=null && b.centerX()>w*.28 && b.centerX()<w*.74 && b.centerY()>h*.04 && b.centerY()<h*.70)
+            if(b!=null && b.centerX()>gameX(w,h,.28f) && b.centerX()<gameX(w,h,.74f) && b.centerY()>h*.04 && b.centerY()<h*.70)
                 out.append(line.getText()).append(' ');
         }
         return out.toString().replace(" ","").toLowerCase(Locale.ROOT);
@@ -851,7 +860,7 @@ final class AutoPilot {
         int best=-1; int size=0;
         for (Text.Line line : lines) {
             Rect b=line.getBoundingBox(); if (b==null) continue;
-            if (b.centerX()<w*.34 || b.centerX()>w*.65 || b.centerY()<h*.08 || b.centerY()>h*.42) continue;
+            if (b.centerX()<gameX(w,h,.34f) || b.centerX()>gameX(w,h,.65f) || b.centerY()<h*.08 || b.centerY()>h*.42) continue;
             Matcher m=OVR.matcher(line.getText());
             if (m.find() && b.height()>size) { size=b.height(); best=Integer.parseInt(m.group(1)); }
         }
@@ -1224,7 +1233,7 @@ final class AutoPilot {
         for(Text.Line line:lines) {
             Rect b=line.getBoundingBox();
             if(b!=null && b.centerY()>h*.17 && b.centerY()<h*.38
-                && b.centerX()>w*.25 && b.centerX()<w*.75 && OVR.matcher(line.getText()).find()) count++;
+                && b.centerX()>gameX(w,h,.25f) && b.centerX()<gameX(w,h,.75f) && OVR.matcher(line.getText()).find()) count++;
         }
         int visible=0;
         for(float slot:new float[]{.28f,.39f,.50f,.61f,.72f}) {
