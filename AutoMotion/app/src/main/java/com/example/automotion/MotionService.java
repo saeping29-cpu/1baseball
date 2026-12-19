@@ -73,6 +73,7 @@ public class MotionService extends AccessibilityService {
     private int pilotToken;
     private TextView pilotStatus;
     private int pilotCaptureFailures;
+    private int pilotGestureFailures;
     private long pilotLastTap;
     private int pilotFrameWidth;
     private int pilotFrameHeight;
@@ -173,6 +174,7 @@ public class MotionService extends AccessibilityService {
                             || decision.message.contains("보호권")
                             || decision.message.contains("확인")
                             || decision.message.contains("무료")
+                            || decision.message.contains(" X")
                             || decision.message.contains("카드 선택")
                             || decision.message.contains("선택")
                             || decision.message.contains("선호 구단 제외")
@@ -205,8 +207,8 @@ public class MotionService extends AccessibilityService {
             @Override public void onCompleted(GestureDescription g) {
                 handler.postDelayed(() -> scanPilot(token),250);
             }
-            @Override public void onCancelled(GestureDescription g) {pilotPause("스크롤 동작이 취소됨");}
-        },handler)) pilotPause("스크롤 동작 실행 실패");
+            @Override public void onCancelled(GestureDescription g) {retryPilotGesture(token,"스크롤 취소");}
+        },handler)) retryPilotGesture(token,"스크롤 실행 실패");
     }
     private void tapPilot(android.graphics.Rect box,int token,Bitmap beforeFrame,boolean retryTap) {
         android.graphics.Point screen=new android.graphics.Point();
@@ -220,10 +222,21 @@ public class MotionService extends AccessibilityService {
             .addStroke(new GestureDescription.StrokeDescription(p,0,65)).build();
         if(!dispatchGesture(gesture,new GestureResultCallback(){
             @Override public void onCompleted(GestureDescription g) {
+                pilotGestureFailures=0;
                 handler.postDelayed(() -> verifyPilotTap(baseline,gesture,token,retryTap),500);
             }
-            @Override public void onCancelled(GestureDescription g) {pilotPause("터치가 취소됨");}
-        },handler)) pilotPause("터치 실행 실패");
+            @Override public void onCancelled(GestureDescription g) { retryPilotGesture(token,"터치 취소"); }
+        },handler)) retryPilotGesture(token,"터치 실행 실패");
+    }
+
+    private void retryPilotGesture(int token,String reason) {
+        if(pilot==null || token!=pilotToken)return;
+        if(++pilotGestureFailures>=5) {
+            pilotPause(reason+" · 연속 5회 실패");
+            return;
+        }
+        if(pilotStatus!=null)pilotStatus.setText(reason+" · 화면 재확인");
+        handler.postDelayed(() -> scanPilot(token),700);
     }
 
     private void verifyPilotTap(TapSnapshot before,GestureDescription gesture,int token,boolean retryTap) {
