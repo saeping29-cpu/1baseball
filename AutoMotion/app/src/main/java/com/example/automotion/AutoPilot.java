@@ -212,8 +212,10 @@ final class AutoPilot {
             || (compactText.contains("교체할선수") && compactText.contains("세트덱스코어"));
         boolean lineupScreen=!replacementScreen && (headerText(lines,w,h,"라인업")
             || (compactText.contains("라인업") && compactText.contains("타자") && compactText.contains("투수")));
-        if(lineupScreen && lineupHelpCloseVisible(image,w,h))
-            return gamePoint("라인업 설명 X 닫기",w,h,.958f,.045f);
+        if(lineupScreen) {
+            Rect helpX=findHeaderCross(image,w,h,.958f,.045f);
+            if(helpX!=null) return new Decision("라인업 설명 X 닫기",helpX,false,false,false);
+        }
         // The three blue action buttons are visible even if OCR misses their labels.
         // Prioritize the rightmost Replace button over any reserve or card tap.
         // The header can temporarily become a news ticker. Do not require "라인업" OCR
@@ -388,7 +390,7 @@ final class AutoPilot {
             if (ovr == lastResult) repeatResult++; else { lastResult=ovr; repeatResult=1; }
             if (repeatResult < 2) return wait("결과 카드 OVR 재확인 " + ovr);
             if (isGoodTarget(resultText,ovr)) return stop("목표 임팩트 확인 OVR " + ovr + " · 리세마라 중지 · 계정 보존");
-            Rect resultX=closeMark(lines,w,h);
+            Rect resultX=closeMark(image,lines,w,h);
             if(comboAwaitingResult) {
                 if(resultX==null) resultX=comboGuideClose(image,lines,w,h);
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
@@ -555,7 +557,7 @@ final class AutoPilot {
                 return wait("출석 수령 여부 재확인");
             }
             attendanceSkipped=true;
-            Rect attendanceX=closeMark(lines,w,h);
+            Rect attendanceX=closeMark(image,lines,w,h);
             if(attendanceX!=null) return new Decision("출석 보상 완료 후 닫기",attendanceX,false,false,false);
             return gamePoint("출석 완료 화면 닫기",w,h,.50f,.935f);
         }
@@ -631,8 +633,8 @@ final class AutoPilot {
             comboStarted=true;
             int selected=selectedComboCards(image,lines,w,h);
             if(comboAwaitingResult) {
-                if(now-comboActionAt<3000)return wait("조합 결과 전환 대기");
-                comboAwaitingResult=false;comboExpected=0;comboPositions.clear();
+                if(now-comboActionAt<12000)return wait("조합 결과 전환 대기");
+                return stop("조합 결과 미확인 · 중복 조합 방지를 위해 중지");
             }
             if(selected<comboExpected) {
                 if(now-comboActionAt<3000)return wait("조합 선택 반영 대기");
@@ -680,7 +682,7 @@ final class AutoPilot {
             if(isGoodTarget(cardText,ovr)) {
                 return stop("좋은 임팩트 확인 · 리세마라 중지");
             }
-            Rect resultX=closeMark(lines,w,h);
+            Rect resultX=closeMark(image,lines,w,h);
             if(comboAwaitingResult) {
                 if(resultX==null) resultX=comboGuideClose(image,lines,w,h);
                 comboCount++; comboAwaitingResult=false; comboStarted=false;
@@ -712,7 +714,7 @@ final class AutoPilot {
         }
         if(scoutDone && (compactText.contains("프리미엄스카우트") || compactText.contains("선수스카우트")))
             return gamePoint("스카우트 완료 · 상단 퀵 메뉴",w,h,.56f,quickY(h));
-        Rect close=closeMark(lines,w,h);
+        Rect close=closeMark(image,lines,w,h);
         if(close!=null) {
             return new Decision("닫기 X",close,false,false,false);
         }
@@ -913,14 +915,14 @@ final class AutoPilot {
         }
         return best;
     }
-    private Rect closeMark(List<Text.Line> lines,int w,int h) {
+    private Rect closeMark(Bitmap image,List<Text.Line> lines,int w,int h) {
         boolean closeContext=false, batterTab=false, pitcherTab=false;
         // Fast-dismiss only obvious dialogs and the daily check-in sheet.
         for(Text.Line line:lines) {
             String t=line.getText().replace(" ","");
             if(t.contains("출석") || t.contains("보상") || t.contains("보호권") || t.contains("보호아이템")
                 || t.contains("이벤트") || t.contains("공지") || t.contains("퀵메뉴") || t.contains("공유하기")
-                || t.contains("라인업") || t.contains("선수정보")
+                || t.contains("라인업") || t.contains("게임설정") || t.contains("선수정보")
                 || t.contains(LINEUP_IMPACT) || t.contains(LINEUP_PITCHER)) closeContext=true;
             if(t.contains("타자")) batterTab=true;
             if(t.contains("투수")) pitcherTab=true;
@@ -931,9 +933,50 @@ final class AutoPilot {
             Rect b=line.getBoundingBox(); if(b==null) continue;
             String t=line.getText().trim().toLowerCase(Locale.ROOT);
             if((t.equals("x") || t.equals("×") || t.equals("✕") || t.equals("✖"))
-                && (b.centerX()>w*.58 || b.centerY()>h*.85)) return b;
+                && b.centerX()>=gameX(w,h,.55f) && b.centerX()<=gameX(w,h,.99f)
+                && b.centerY()>h*.025f && b.centerY()<h*.95f) return b;
+        }
+        // The settings dialog often renders its X as an image, so OCR misses it.
+        // Search only the expected header corner of a recognized dialog.
+        boolean settings=exactLabel(lines,"게임 설정") || exactLabel(lines,"게임설정");
+        boolean attendance=exactLabel(lines,"출석체크");
+        if(settings) {
+            Rect cross=findHeaderCross(image,w,h,.74f,.108f);
+            if(cross!=null)return cross;
+        }
+        if(attendance) {
+            Rect cross=findHeaderCross(image,w,h,.74f,.108f);
+            if(cross!=null)return cross;
+        }
+        if(exactLabel(lines,"공유하기") || exactLabel(lines,"공유 하기")) {
+            Rect cross=findHeaderCross(image,w,h,.958f,.045f);
+            if(cross!=null)return cross;
         }
         return null;
+    }
+    private Rect findHeaderCross(Bitmap image,int w,int h,float gx,float gy) {
+        int cx=gameX(w,h,gx),cy=Math.round(h*gy);
+        int radius=Math.max(4,Math.round(h*.009f));
+        int search=Math.max(radius,Math.round(h*.018f));
+        int stride=Math.max(1,Math.round(h*.002f));
+        int best=0,bx=0,by=0;
+        for(int y=cy-search;y<=cy+search;y+=stride)for(int x=cx-search;x<=cx+search;x+=stride) {
+            int diagonal=0,off=0,n=0;
+            for(int d=radius/2;d<=radius;d++) {
+                int[][] points={{x-d,y-d},{x+d,y+d},{x-d,y+d},{x+d,y-d}};
+                for(int[] p:points)if(whitePixel(image,p[0],p[1]))diagonal++;
+                if(whitePixel(image,x-d,y) )off++;
+                if(whitePixel(image,x+d,y) )off++;
+                if(whitePixel(image,x,y-d) )off++;
+                if(whitePixel(image,x,y+d) )off++;
+                n+=4;
+            }
+            int score=diagonal-off;
+            if(n>0 && diagonal*100>=n*65 && off*100<=n*35 && score>best) {
+                best=score;bx=x;by=y;
+            }
+        }
+        return best>0 ? new Rect(bx,by,bx+1,by+1) : null;
     }
     private Decision swipeUp(int w,int h,String message) {
         // Scroll inside the narrow central gray scout-list panel, not its wide background.
@@ -1236,7 +1279,7 @@ final class AutoPilot {
                 && b.centerX()>gameX(w,h,.25f) && b.centerX()<gameX(w,h,.75f) && OVR.matcher(line.getText()).find()) count++;
         }
         int visible=0;
-        for(float slot:new float[]{.28f,.39f,.50f,.61f,.72f}) {
+        for(float slot:new float[]{.28f,.39f,.50f}) {
             int cx=gameX(w,h,slot),dark=0,total=0;
             for(int y=(int)(h*.31f);y<(int)(h*.34f);y+=2)
                 for(int x=cx-12;x<=cx+12;x+=2) {
